@@ -1,0 +1,6316 @@
+import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
+import { 
+  X, ShoppingBag, Package, Send, Shield, Key, Plus, Trash2, 
+  Edit, CheckCircle2, AlertCircle, RefreshCw, UserCheck, Phone, Search, Eye,
+  TrendingUp, Coins, Percent, Map, Settings, Star, FileSpreadsheet, UploadCloud,
+  Check, AlertTriangle, QrCode, Printer, Lock, Unlock, KeyRound, Receipt, FileText, ShieldCheck, Truck, MapPin, Sparkles, Bot, ShieldAlert, Award
+} from 'lucide-react';
+import { Product, Order, Coupon, WarrantyRequest, ShippingConfig } from '../types';
+import { CATEGORIES, GOVERNORATES, DEFAULT_SHIPPING_CONFIG } from '../data';
+import { getOrdersFromDatabase, getWarrantiesFromDatabase, subscribeToOrders, subscribeToWarranties, updateOrderStatusInSupabase, syncSitePhrasesToSupabase } from '../lib/supabase';
+import { sendTelegramTestMessage } from '../lib/telegram';
+import * as XLSX from 'xlsx';
+import QRCode from 'qrcode';
+
+function buildProductQrContent(p: Product, sizeName?: string) {
+  const serial = p.serialNumber || `MRB-${p.category ? p.category.substring(0,3).toUpperCase() : 'GEN'}-AUTO`;
+  
+  // Construct direct deep link that phone cameras can immediately open to launch the verified warranty modal
+  const url = `${window.location.origin}/?verify_warranty=true&prod_name=${encodeURIComponent(p.name)}&serial=${encodeURIComponent(serial)}&category=${encodeURIComponent(p.category || '')}${sizeName ? `&size=${encodeURIComponent(sizeName)}` : ''}`;
+
+  return url;
+}
+
+function parseArabicNumber(str: any): number {
+  if (str === null || str === undefined) return 0;
+  const s = String(str)
+    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 1632))
+    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 1776))
+    .replace(/[^0-9.]/g, '');
+  return parseFloat(s) || 0;
+}
+
+function parseSizesAndPrices(sizesStr: string): { size: string; price: number; oldPrice?: number }[] {
+  if (!sizesStr) return [];
+  // Split by pipe, semicolon, arabic comma, or english comma
+  const items = sizesStr.split(/[|;،,]/);
+  const result: { size: string; price: number; oldPrice?: number }[] = [];
+
+  for (const item of items) {
+    const trimmed = item.trim();
+    if (!trimmed) continue;
+
+    // Split by separator like : or =
+    let parts = trimmed.split(/[:=]/);
+    if (parts.length < 2) {
+      // Check if space separated "160x200 4500"
+      const lastSpaceIdx = trimmed.lastIndexOf(' ');
+      if (lastSpaceIdx > 0) {
+        parts = [trimmed.substring(0, lastSpaceIdx), trimmed.substring(lastSpaceIdx)];
+      } else {
+        continue;
+      }
+    }
+
+    const sizeName = parts[0].trim();
+    const pricePart = parts[1].trim();
+
+    if (!sizeName || !pricePart) continue;
+
+    let price = 0;
+    let oldPrice: number | undefined = undefined;
+
+    // Match parentheses like "4500 (5500)" or "4500 (before 5500)" or "4500/5500"
+    const parenMatch = pricePart.match(/([0-9٠-٩\.]+)\s*[\(\/（]\s*(?:قبل\s*|was\s*|before\s*)?([0-9٠-٩\.]+)/);
+    if (parenMatch) {
+      price = parseArabicNumber(parenMatch[1]);
+      oldPrice = parseArabicNumber(parenMatch[2]);
+    } else {
+      const slashParts = pricePart.split('/');
+      if (slashParts.length === 2) {
+        price = parseArabicNumber(slashParts[0]);
+        oldPrice = parseArabicNumber(slashParts[1]);
+      } else {
+        price = parseArabicNumber(pricePart);
+      }
+    }
+
+    if (price > 0) {
+      result.push({
+        size: sizeName,
+        price,
+        oldPrice: oldPrice && oldPrice > 0 ? oldPrice : undefined,
+      });
+    }
+  }
+
+  return result;
+}
+
+function matchCategory(catStr: string): 'mattresses' | 'pillows' | 'bedding' | 'best-sellers' {
+  if (!catStr) return 'mattresses';
+  const s = catStr.trim().toLowerCase();
+  if (s.includes('مرتب') || s.includes('mattress')) return 'mattresses';
+  if (s.includes('مخد') || s.includes('وساد') || s.includes('pillow')) return 'pillows';
+  if (s.includes('مفرش') || s.includes('مفروش') || s.includes('bedding') || s.includes('sheet') || s.includes('لحاف') || s.includes('لحف')) return 'bedding';
+  if (s.includes('أكثر') || s.includes('اكثر') || s.includes('رواج') || s.includes('best') || s.includes('seller')) return 'best-sellers';
+  return 'mattresses';
+}
+
+interface AdminDashboardModalProps {
+  isOpen?: boolean;
+  onClose: () => void;
+  products: Product[];
+  onUpdateProducts: (products: Product[]) => void;
+  triggerToast: (msg: string) => void;
+  sitePhrases?: Record<string, string>;
+  onUpdatePhrases?: (phrases: Record<string, string>) => void;
+  currentUser?: any;
+  reviews?: any[];
+  onUpdateReviews?: (reviews: any[]) => void;
+  cacheMetadata?: any;
+  onForceResetCache?: () => void;
+  coupons?: Coupon[];
+  onUpdateCoupons?: (coupons: Coupon[]) => void;
+  shippingConfig?: ShippingConfig;
+  onUpdateShippingConfig?: (config: ShippingConfig) => void;
+}
+
+export default function AdminDashboardModal({
+  isOpen = true,
+  onClose,
+  products,
+  onUpdateProducts,
+  triggerToast,
+  sitePhrases,
+  onUpdatePhrases,
+  currentUser,
+  reviews = [],
+  onUpdateReviews,
+  cacheMetadata,
+  onForceResetCache,
+  coupons = [],
+  onUpdateCoupons,
+  shippingConfig,
+  onUpdateShippingConfig,
+}: AdminDashboardModalProps) {
+  const isDesigner = currentUser?.isDesigner;
+  const [activeTab, setActiveTab] = useState<string>(isDesigner ? 'designer_phrases' : 'orders');
+
+  // Shipping Management local states
+  const [shippingForm, setShippingForm] = useState<ShippingConfig>(() => {
+    return shippingConfig || DEFAULT_SHIPPING_CONFIG;
+  });
+  const [govSearch, setGovSearch] = useState('');
+  const [bulkRateInput, setBulkRateInput] = useState<number>(50);
+
+  useEffect(() => {
+    if (shippingConfig) {
+      setShippingForm(shippingConfig);
+    }
+  }, [shippingConfig]);
+
+  const handleSaveShipping = () => {
+    if (onUpdateShippingConfig) {
+      onUpdateShippingConfig(shippingForm);
+    }
+    triggerToast('تم حفظ إعدادات وأسعار الشحن لكافة المحافظات بنجاح! 🚛');
+  };
+
+  const handleApplyBulkRate = () => {
+    const newRates = { ...shippingForm.rates };
+    GOVERNORATES.forEach(g => {
+      newRates[g] = bulkRateInput;
+    });
+    setShippingForm(prev => ({ ...prev, rates: newRates }));
+    triggerToast(`تم تطبيق سعر ${bulkRateInput} ج.م على كافة المحافظات!`);
+  };
+
+  const handleSetAllFreeShipping = () => {
+    const newRates = { ...shippingForm.rates };
+    GOVERNORATES.forEach(g => {
+      newRates[g] = 0;
+    });
+    setShippingForm(prev => ({ ...prev, rates: newRates }));
+    triggerToast('تم ضبط الشحن مجاناً لكافة المحافظات!');
+  };
+  
+  // Lists
+  const [orders, setOrders] = useState<any[]>([]);
+  const [loadingOrders, setLoadingOrders] = useState(false);
+  const [orderSearch, setOrderSearch] = useState('');
+
+  // Invoices (فواتير) Tab States
+  const [invoiceSearch, setInvoiceSearch] = useState('');
+  const [invoiceStatusFilter, setInvoiceStatusFilter] = useState<'all' | 'paid' | 'cod'>('all');
+  const [selectedInvoiceModalOrder, setSelectedInvoiceModalOrder] = useState<any | null>(null);
+
+  // Telegram & Bot Security states
+  const [telegramToken, setTelegramToken] = useState(() => localStorage.getItem('morbido_telegram_token') || '');
+  const [telegramChatId, setTelegramChatId] = useState(() => localStorage.getItem('morbido_telegram_chat_id') || '');
+  const [testingTelegram, setTestingTelegram] = useState(false);
+
+  // Bot Lock Security states
+  const [botLockPassword, setBotLockPassword] = useState<string>(() => localStorage.getItem('morbido_bot_lock_password') || '123456');
+  const [isBotUnlocked, setIsBotUnlocked] = useState<boolean>(false);
+  const [botPasswordInput, setBotPasswordInput] = useState<string>('');
+  const [botPasswordError, setBotPasswordError] = useState<string>('');
+  const [isChangingBotPass, setIsChangingBotPass] = useState<boolean>(false);
+  const [currentPassForChange, setCurrentPassForChange] = useState<string>('');
+  const [newBotPass, setNewBotPass] = useState<string>('');
+  const [confirmNewBotPass, setConfirmNewBotPass] = useState<string>('');
+
+  // Security states
+  const [adminPhone, setAdminPhone] = useState(() => localStorage.getItem('morbido_admin_phone') || '01228495250');
+  const [adminPassword, setAdminPassword] = useState(() => localStorage.getItem('morbido_admin_password') || '01228495250');
+
+  // Designer security states
+  const [designerPhone, setDesignerPhone] = useState(() => localStorage.getItem('morbido_designer_phone') || '01069820990');
+  const [designerPassword, setDesignerPassword] = useState(() => localStorage.getItem('morbido_designer_password') || '01069820990');
+
+  // Phrases Form local states
+  const [phrasesForm, setPhrasesForm] = useState<Record<string, string>>(() => sitePhrases || {});
+  const prevIsOpen = useRef(isOpen);
+
+  useEffect(() => {
+    if (isOpen && !prevIsOpen.current && sitePhrases) {
+      setPhrasesForm(sitePhrases);
+    }
+    prevIsOpen.current = isOpen;
+  }, [isOpen, sitePhrases]);
+
+  const handleUpdatePhraseValue = (key: string, value: string) => {
+    setPhrasesForm(prev => ({
+      ...prev,
+      [key]: value
+    }));
+  };
+
+  const handleSavePhrases = async () => {
+    if (onUpdatePhrases) {
+      onUpdatePhrases(phrasesForm);
+    }
+    try {
+      localStorage.setItem('morbido_site_phrases', JSON.stringify(phrasesForm));
+    } catch (e) {
+      console.error(e);
+    }
+    try {
+      await syncSitePhrasesToSupabase(phrasesForm);
+    } catch (e) {
+      console.error(e);
+    }
+    triggerToast('🎉 تم حفظ وتثبيت نصوص وعبارات الموقع بالكامل بنجاح ونقلها لجميع الزوار!');
+  };
+
+  // Gemini API Key dedicated tab states & handlers
+  const [geminiKeyInput, setGeminiKeyInput] = useState<string>(() => phrasesForm.gemini_api_key || localStorage.getItem('morbido_gemini_api_key') || '');
+  const [showGeminiKeyPass, setShowGeminiKeyPass] = useState<boolean>(false);
+  const [testingGeminiKey, setTestingGeminiKey] = useState<boolean>(false);
+  const [geminiTestStatus, setGeminiTestStatus] = useState<{ success: boolean; message: string } | null>(null);
+
+  useEffect(() => {
+    if (phrasesForm.gemini_api_key !== undefined) {
+      setGeminiKeyInput(phrasesForm.gemini_api_key);
+    }
+  }, [phrasesForm.gemini_api_key]);
+
+  const handleSaveGeminiKey = (keyToSave?: string) => {
+    const val = (keyToSave !== undefined ? keyToSave : geminiKeyInput).trim();
+    setGeminiKeyInput(val);
+    localStorage.setItem('morbido_gemini_api_key', val);
+    handleUpdatePhraseValue('gemini_api_key', val);
+    const updatedPhrases = { ...phrasesForm, gemini_api_key: val };
+    if (onUpdatePhrases) {
+      onUpdatePhrases(updatedPhrases);
+    }
+    syncSitePhrasesToSupabase(updatedPhrases);
+    triggerToast('🔑 تم حفظ وتنشيط مفتاح Gemini API بنجاح! البوت شغال بدون انقطاع.');
+  };
+
+  const handleTestGeminiKey = async () => {
+    const keyToTest = geminiKeyInput.trim();
+    if (!keyToTest) {
+      setGeminiTestStatus({ success: false, message: 'الرجاء إدخال مفتاح Gemini API أولاً قبل إجراء اختبار الاتصال.' });
+      return;
+    }
+    setTestingGeminiKey(true);
+    setGeminiTestStatus(null);
+    try {
+      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${keyToTest}`);
+      const data = await res.json();
+      if (res.ok && data.models) {
+        setGeminiTestStatus({
+          success: true,
+          message: '🎉 الاتصال ممتاز! المفتاح سليم وفاخر، وتضمينات الذكاء الاصطناعي جاهزة بالكامل للإجابة على جميع العملاء.'
+        });
+      } else {
+        setGeminiTestStatus({
+          success: false,
+          message: `❌ فشل الاتصال بالمفتاح: ${data.error?.message || 'المفتاح غير صالح أو انتهت الكوتا المتاحة له.'}`
+        });
+      }
+    } catch (err: any) {
+      setGeminiTestStatus({
+        success: false,
+        message: `❌ تعذر الاتصال بخوادم Google Gemini: ${err.message || 'يرجى التحقق من الاتصال بالإنترنت'}`
+      });
+    } finally {
+      setTestingGeminiKey(false);
+    }
+  };
+
+  // User RBAC Management states
+  const [usersList, setUsersList] = useState<any[]>(() => {
+    return JSON.parse(localStorage.getItem('morbido_users') || '[]');
+  });
+  const [showAddUserModal, setShowAddUserModal] = useState(false);
+  const [newAccName, setNewAccName] = useState('');
+  const [newAccEmail, setNewAccEmail] = useState('');
+  const [newAccPhone, setNewAccPhone] = useState('');
+  const [newAccPassword, setNewAccPassword] = useState('');
+  const [newAccRole, setNewAccRole] = useState<'admin' | 'staff' | 'designer' | 'customer'>('staff');
+  const [newAccPermissions, setNewAccPermissions] = useState<Record<string, boolean>>({
+    canManageProducts: true,
+    canManageOrders: true,
+    canManageLabels: true,
+    canManageCoupons: true,
+    canManageWarranty: true,
+    canManageUsers: false,
+    canManagePhrases: false,
+    canManageExcel: true,
+  });
+
+  const [resetUserPassTarget, setResetUserPassTarget] = useState<any | null>(null);
+  const [resetUserNewPass, setResetUserNewPass] = useState('');
+
+  const handleCreateUserAccount = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newAccName.trim() || !newAccPhone.trim() || !newAccPassword.trim()) {
+      alert('الرجاء تعبئة الاسم ورقم الموبايل وكلمة المرور.');
+      return;
+    }
+
+    const cleanPhone = newAccPhone.trim();
+    const cleanEmail = newAccEmail.trim() || `${cleanPhone}@morbido.com`;
+
+    const existing = usersList.find(u => u.phone === cleanPhone || u.email === cleanEmail);
+    if (existing) {
+      alert('يوجد حساب مسجل بالفعل بنفس رقم الموبايل أو البريد!');
+      return;
+    }
+
+    const newUser = {
+      id: 'usr_' + Date.now(),
+      name: newAccName.trim(),
+      email: cleanEmail,
+      phone: cleanPhone,
+      password: newAccPassword.trim(),
+      createdAt: new Date().toLocaleDateString('ar-EG'),
+      role: newAccRole,
+      isAdmin: newAccRole === 'admin',
+      isDesigner: newAccRole === 'designer',
+      permissions: newAccPermissions,
+    };
+
+    const updated = [newUser, ...usersList];
+    setUsersList(updated);
+    localStorage.setItem('morbido_users', JSON.stringify(updated));
+
+    triggerToast(`🎉 تم إنشاء حساب (${newAccName.trim()}) وتحديد الصلاحيات والمهام بنجاح!`);
+    setShowAddUserModal(false);
+    setNewAccName('');
+    setNewAccEmail('');
+    setNewAccPhone('');
+    setNewAccPassword('');
+  };
+
+  const handleResetUserPasswordSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!resetUserPassTarget || !resetUserNewPass.trim()) {
+      alert('الرجاء إدخال كلمة المرور الجديدة.');
+      return;
+    }
+
+    const updated = usersList.map(u => {
+      if (u.id === resetUserPassTarget.id || u.phone === resetUserPassTarget.phone) {
+        return { ...u, password: resetUserNewPass.trim() };
+      }
+      return u;
+    });
+
+    setUsersList(updated);
+    localStorage.setItem('morbido_users', JSON.stringify(updated));
+    triggerToast(`🔑 تم تعيين كلمة المرور الجديدة للحساب (${resetUserPassTarget.name}) بنجاح!`);
+    setResetUserPassTarget(null);
+    setResetUserNewPass('');
+  };
+
+  const handleDeleteUserAccount = (userToDelete: any) => {
+    if (!confirm(`هل أنت متأكد من حذف حساب (${userToDelete.name}) نهائياً؟`)) return;
+    const updated = usersList.filter(u => u.id !== userToDelete.id && u.phone !== userToDelete.phone);
+    setUsersList(updated);
+    localStorage.setItem('morbido_users', JSON.stringify(updated));
+    triggerToast('تم حذف الحساب بنجاح.');
+  };
+
+  // Coupons local states
+  const [newCouponCode, setNewCouponCode] = useState('');
+  const [newCouponType, setNewCouponType] = useState<'percentage' | 'fixed'>('percentage');
+  const [newCouponValue, setNewCouponValue] = useState<number>(10);
+  const [newCouponMinOrder, setNewCouponMinOrder] = useState<number>(0);
+
+  const handleAddCoupon = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newCouponCode.trim()) {
+      alert('الرجاء إدخال رمز الكوبون.');
+      return;
+    }
+    if (newCouponValue <= 0) {
+      alert('الرجاء إدخال قيمة خصم صالحة أكبر من صفر.');
+      return;
+    }
+    if (newCouponType === 'percentage' && newCouponValue > 100) {
+      alert('قيمة الخصم بالنسبة المئوية لا يمكن أن تتجاوز 100%.');
+      return;
+    }
+
+    const uppercaseCode = newCouponCode.trim().toUpperCase();
+    
+    // Check if duplicate code exists
+    if (coupons.some(c => c.code.toUpperCase() === uppercaseCode)) {
+      alert('رمز الكوبون هذا موجود بالفعل! يرجى اختيار رمز آخر فريد.');
+      return;
+    }
+
+    const newCoupon: Coupon = {
+      id: 'c-' + Date.now(),
+      code: uppercaseCode,
+      type: newCouponType,
+      value: newCouponValue,
+      minOrderValue: newCouponMinOrder,
+      isActive: true,
+      createdAt: new Date().toLocaleDateString('ar-EG')
+    };
+
+    if (onUpdateCoupons) {
+      onUpdateCoupons([...coupons, newCoupon]);
+      triggerToast(`🎉 تم إنشاء كوبون الخصم الجديد [${uppercaseCode}] بنجاح!`);
+      // Reset form
+      setNewCouponCode('');
+      setNewCouponType('percentage');
+      setNewCouponValue(10);
+      setNewCouponMinOrder(0);
+    }
+  };
+
+  const handleToggleCouponStatus = (id: string) => {
+    const updated = coupons.map(c => c.id === id ? { ...c, isActive: !c.isActive } : c);
+    if (onUpdateCoupons) {
+      onUpdateCoupons(updated);
+      triggerToast('تم تحديث حالة تفعيل الكوبون بنجاح!');
+    }
+  };
+
+  const handleDeleteCoupon = (id: string) => {
+    if (!confirm('هل أنت متأكد من رغبتك في حذف هذا الكوبون نهائياً؟')) return;
+    const updated = coupons.filter(c => c.id !== id);
+    if (onUpdateCoupons) {
+      onUpdateCoupons(updated);
+      triggerToast('تم حذف الكوبون بنجاح!');
+    }
+  };
+
+  // Digital Warranty & Invoices States
+  const [warranties, setWarranties] = useState<WarrantyRequest[]>([]);
+  const [invoiceSubTab, setInvoiceSubTab] = useState<'invoices' | 'warranties'>('invoices');
+
+  // Product Form states
+  const [editingProduct, setEditingProduct] = useState<Product | null>(null);
+  const [isAddingNew, setIsAddingNew] = useState(false);
+  const [showExcelUploader, setShowExcelUploader] = useState(false);
+  const [isParsingExcel, setIsParsingExcel] = useState(false);
+  const [excelPreviewList, setExcelPreviewList] = useState<Product[]>([]);
+  const [excelTargetCategory, setExcelTargetCategory] = useState<string>('auto');
+  const [importMode, setImportMode] = useState<'append' | 'replace'>('append');
+  const excelInputRef = useRef<HTMLInputElement>(null);
+
+  // Clear Site Data (Products Only) Lock State (Passcode: 123456)
+  const [showClearDataModal, setShowClearDataModal] = useState(false);
+  const [clearDataPasscode, setClearDataPasscode] = useState('');
+  const [clearDataError, setClearDataError] = useState('');
+  
+  // Form Fields
+  const [prodName, setProdName] = useState('');
+  const [prodPrice, setProdPrice] = useState(0);
+  const [prodOldPrice, setProdOldPrice] = useState<number | undefined>(undefined);
+  const [prodTag, setProdTag] = useState('');
+  const [prodImageUrl, setProdImageUrl] = useState('');
+  const [prodCategory, setProdCategory] = useState<Product['category']>('mattresses');
+  const [prodDescription, setProdDescription] = useState('');
+  const [prodSizes, setProdSizes] = useState<{ size: string; price: number; oldPrice?: number }[]>([]);
+  const [prodSerialNumber, setProdSerialNumber] = useState('');
+  
+  // Size Input Helpers
+  const [newSizeName, setNewSizeName] = useState('');
+  const [newSizePrice, setNewSizePrice] = useState(0);
+  const [newSizeOldPrice, setNewSizeOldPrice] = useState<number | undefined>(undefined);
+
+  // Reviews Tab States
+  const [newRevName, setNewRevName] = useState('');
+  const [newRevLocation, setNewRevLocation] = useState('القاهرة');
+  const [newRevProductName, setNewRevProductName] = useState('');
+  const [newRevRating, setNewRevRating] = useState(5);
+  const [newRevComment, setNewRevComment] = useState('');
+  const [newRevDate, setNewRevDate] = useState('اليوم');
+  const [newRevVerified, setNewRevVerified] = useState(true);
+
+  // Labels Tab States
+  const [selectedProductIds, setSelectedProductIds] = useState<string[]>([]);
+  const [labelPrintMode, setLabelPrintMode] = useState<'base' | 'sizes'>('base');
+  const [labelStyle, setLabelStyle] = useState<'classic' | 'minimal'>('classic');
+  const [labelFilterCategory, setLabelFilterCategory] = useState<string>('all');
+  const [labelSearch, setLabelSearch] = useState('');
+  const [qrCodes, setQrCodes] = useState<Record<string, string>>({});
+  const [labelQuantities, setLabelQuantities] = useState<Record<string, number>>({});
+  const [bulkQuantity, setBulkQuantity] = useState<number>(1);
+  const [labelSeparateProducts, setLabelSeparateProducts] = useState<boolean>(true);
+  const [labelShowCutLines, setLabelShowCutLines] = useState<boolean>(true);
+  const [labelSingleBarcodePerPage, setLabelSingleBarcodePerPage] = useState<boolean>(true);
+
+  // Dynamic controls for QR and Text size
+  const [labelQrSizeMultiplier, setLabelQrSizeMultiplier] = useState<number>(1.0);
+  const [labelTextSizeMultiplier, setLabelTextSizeMultiplier] = useState<number>(1.0);
+
+  // Quick Mattress & Serial Creator state inside Labels Tab
+  const [showQuickAddMattress, setShowQuickAddMattress] = useState(false);
+  const [quickMattressName, setQuickMattressName] = useState('');
+  const [quickMattressCategory, setQuickMattressCategory] = useState('mattresses');
+  const [quickMattressPrice, setQuickMattressPrice] = useState<number>(3500);
+  const [quickMattressSize, setQuickMattressSize] = useState('160×200 سم');
+  const [quickMattressSerial, setQuickMattressSerial] = useState('');
+  const [quickMattressWarranty, setQuickMattressWarranty] = useState('ضمان حقيقي ١٠ سنوات من مصانع موربيدو');
+
+  // Inline single product serial editing state inside Labels Tab
+  const [editingSerialProductId, setEditingSerialProductId] = useState<string | null>(null);
+  const [tempSerialValue, setTempSerialValue] = useState<string>('');
+
+  useEffect(() => {
+    if (products && products.length > 0 && !newRevProductName) {
+      setNewRevProductName(products[0].name);
+    }
+  }, [products]);
+
+  // Pre-select all products for labels tab
+  useEffect(() => {
+    if (products && products.length > 0 && selectedProductIds.length === 0) {
+      setSelectedProductIds(products.map(p => p.id));
+    }
+  }, [products]);
+
+  // QR Code Generation Effect
+  useEffect(() => {
+    if (activeTab !== 'labels' || selectedProductIds.length === 0) return;
+
+    let isSubscribed = true;
+    const generateQrs = async () => {
+      const updatedQrs = { ...qrCodes };
+      let changed = false;
+
+      for (const id of selectedProductIds) {
+        const p = products.find(prod => prod.id === id);
+        if (!p) continue;
+
+        // Base QR
+        const baseKey = `${p.id}-base-${p.name}-${p.price}-${p.serialNumber || ''}`;
+        if (!updatedQrs[baseKey]) {
+          try {
+            const qrContent = buildProductQrContent(p);
+            const qrUrl = await QRCode.toDataURL(qrContent, {
+              width: 600,
+              margin: 1,
+              color: {
+                dark: '#000000',
+                light: '#ffffff'
+              }
+            });
+            updatedQrs[baseKey] = qrUrl;
+            changed = true;
+          } catch (err) {
+            console.error('Error generating base QR code', err);
+          }
+        }
+
+        // Sizes QR
+        if (p.sizes && p.sizes.length > 0) {
+          for (const sz of p.sizes) {
+            const sizeKey = `${p.id}-${sz.size}-${p.name}-${sz.price}-${p.serialNumber || ''}`;
+            if (!updatedQrs[sizeKey]) {
+              try {
+                const qrContent = buildProductQrContent(p, sz.size);
+                const qrUrl = await QRCode.toDataURL(qrContent, {
+                  width: 600,
+                  margin: 1,
+                  color: {
+                    dark: '#000000',
+                    light: '#ffffff'
+                  }
+                });
+                updatedQrs[sizeKey] = qrUrl;
+                changed = true;
+              } catch (err) {
+                console.error('Error generating size QR code', err);
+              }
+            }
+          }
+        }
+      }
+
+      if (isSubscribed && changed) {
+        setQrCodes(updatedQrs);
+      }
+    };
+
+    generateQrs();
+    return () => {
+      isSubscribed = false;
+    };
+  }, [activeTab, selectedProductIds, products, qrCodes]);
+
+  const handleGenerateMissingSerials = () => {
+    let count = 0;
+    const updatedProducts = products.map(p => {
+      if (!p.serialNumber) {
+        const catCode = p.category ? p.category.substring(0, 3).toUpperCase() : 'GEN';
+        const randHash = Math.random().toString(36).substring(2, 7).toUpperCase();
+        count++;
+        return {
+          ...p,
+          serialNumber: `MRB-${catCode}-${randHash}`
+        };
+      }
+      return p;
+    });
+
+    if (count > 0) {
+      onUpdateProducts(updatedProducts);
+      triggerToast(`✅ تم بنجاح توليد أرقام تسلسلية فريدة لـ (${count}) منتج منقوص!`);
+    } else {
+      triggerToast('جميع المنتجات في المتجر تمتلك بالفعل أرقاماً تسلسلية فريدة!');
+    }
+  };
+
+  const handleApplyBulkQuantity = () => {
+    if (selectedProductIds.length === 0) {
+      triggerToast('⚠️ الرجاء تحديد منتج واحد على الأقل أولاً لتطبيق الكمية الجماعية!');
+      return;
+    }
+    const updatedQuantities = { ...labelQuantities };
+    selectedProductIds.forEach(id => {
+      updatedQuantities[id] = bulkQuantity;
+    });
+    setLabelQuantities(updatedQuantities);
+    triggerToast(`⚡ تم تطبيق كمية (${bulkQuantity}) نسخة على جميع المنتجات المحددة (${selectedProductIds.length})!`);
+  };
+
+  const handleQuickCreateMattressWithSerial = (e: React.FormEvent, shouldPrintImmediately = true) => {
+    e.preventDefault();
+    if (!quickMattressName.trim()) {
+      triggerToast('⚠️ الرجاء كتابة اسم المرتبة أو المنتج أولاً!');
+      return;
+    }
+    const catCode = (quickMattressCategory || 'MAT').substring(0, 3).toUpperCase();
+    const finalSerial = quickMattressSerial.trim() || `MRB-${catCode}-${Math.random().toString(36).substring(2, 7).toUpperCase()}`;
+
+    const newProd: Product = {
+      id: `custom-mattress-${Date.now()}`,
+      name: quickMattressName.trim(),
+      price: quickMattressPrice || 1000,
+      category: quickMattressCategory,
+      description: `مرتبة فاخرة مخصصة بالطلب بسيريال ضمان معتمد: ${finalSerial}`,
+      imageUrl: 'https://images.unsplash.com/photo-1631049307264-da0ec9d70304?w=600&auto=format&fit=crop&q=60',
+      rating: 5.0,
+      specs: {
+        'الضمان': quickMattressWarranty.trim() || 'ضمان حقيقي ١٠ سنوات من موربيدو',
+        'البلد المصنع': 'مصانع موربيدو المعتمدة - مصر',
+        'الرقم التسلسلي': finalSerial
+      },
+      sizes: quickMattressSize.trim() ? [{ size: quickMattressSize.trim(), price: quickMattressPrice || 1000 }] : undefined,
+      serialNumber: finalSerial
+    };
+
+    onUpdateProducts([newProd, ...products]);
+    setSelectedProductIds([newProd.id]);
+    
+    // Reset quick form
+    setQuickMattressName('');
+    setQuickMattressSerial('');
+    setShowQuickAddMattress(false);
+
+    if (shouldPrintImmediately) {
+      triggerToast(`🎉 تم حفظ المرتبة بالسيريال (${finalSerial}) وجاري فتح الطباعة فوراً... 🖨️`);
+      setTimeout(() => {
+        document.body.classList.remove('printing-invoice-mode');
+        document.body.classList.add('printing-labels-mode');
+        window.focus();
+        try {
+          window.print();
+        } catch (err) {
+          console.error('Print trigger error:', err);
+        }
+        setTimeout(() => {
+          document.body.classList.remove('printing-labels-mode');
+        }, 2000);
+      }, 300);
+    } else {
+      triggerToast(`🎉 تم حفظ المرتبة وسيريال الضمان (${finalSerial}) بنجاح!`);
+    }
+  };
+
+  const handleSaveSingleProductSerial = (productId: string, newSerial: string) => {
+    const finalSerial = newSerial.trim() || `MRB-GEN-${Math.random().toString(36).substring(2, 7).toUpperCase()}`;
+    const updatedProducts = products.map(p => {
+      if (p.id === productId) {
+        return {
+          ...p,
+          serialNumber: finalSerial
+        };
+      }
+      return p;
+    });
+    onUpdateProducts(updatedProducts);
+    setEditingSerialProductId(null);
+    triggerToast(`✅ تم تحديث الرقم التسلسلي (السيريال) بنجاح: ${finalSerial}`);
+  };
+
+  // Safe print execution functions
+  const handlePrintLabels = () => {
+    if (labelsToPrint.length === 0) {
+      triggerToast('⚠️ لا توجد ملصقات جاهزة للطباعة. اختر منتجاً أو مرتبة من القائمة أولاً!');
+      return;
+    }
+    document.body.classList.remove('printing-invoice-mode');
+    document.body.classList.add('printing-labels-mode');
+
+    setTimeout(() => {
+      window.focus();
+      try {
+        window.print();
+      } catch (err) {
+        console.error('Print trigger error:', err);
+      }
+      setTimeout(() => {
+        document.body.classList.remove('printing-labels-mode');
+      }, 2000);
+    }, 150);
+  };
+
+  const handlePrintInvoice = () => {
+    document.body.classList.remove('printing-labels-mode');
+    document.body.classList.add('printing-invoice-mode');
+
+    setTimeout(() => {
+      window.focus();
+      try {
+        window.print();
+      } catch (err) {
+        console.error('Print invoice error:', err);
+      }
+      setTimeout(() => {
+        document.body.classList.remove('printing-invoice-mode');
+      }, 2000);
+    }, 150);
+  };
+
+  const filteredProductsForLabels = React.useMemo(() => {
+    return products.filter(p => {
+      const matchCategory = labelFilterCategory === 'all' || p.category === labelFilterCategory;
+      const matchSearch = labelSearch.trim() === '' || 
+        p.name.toLowerCase().includes(labelSearch.toLowerCase()) ||
+        (p.serialNumber && p.serialNumber.toLowerCase().includes(labelSearch.toLowerCase()));
+      return matchCategory && matchSearch;
+    });
+  }, [products, labelFilterCategory, labelSearch]);
+
+  const labelsToPrint = React.useMemo(() => {
+    const list: {
+      id: string;
+      name: string;
+      price: number;
+      sizeName?: string;
+      warranty: string;
+      serialNumber: string;
+      qrUrl?: string;
+    }[] = [];
+
+    filteredProductsForLabels.forEach(p => {
+      if (!selectedProductIds.includes(p.id)) return;
+
+      const serialNumber = p.serialNumber || `MRB-${p.category ? p.category.substring(0,3).toUpperCase() : 'GEN'}-AUTO`;
+      const warranty = p.specs?.['الضمان'] || 'ضمان حقيقي ١٠ سنوات من موربيدو';
+      const quantity = labelQuantities[p.id] || 1;
+
+      // Compound base key
+      const baseKey = `${p.id}-base-${p.name}-${p.price}-${p.serialNumber || ''}`;
+
+      for (let i = 0; i < quantity; i++) {
+        if (labelPrintMode === 'base') {
+          list.push({
+            id: p.id,
+            name: p.name,
+            price: p.price,
+            warranty,
+            serialNumber: quantity > 1 ? `${serialNumber}-${i + 1}` : serialNumber,
+            qrUrl: qrCodes[baseKey]
+          });
+        } else {
+          if (p.sizes && p.sizes.length > 0) {
+            p.sizes.forEach(sz => {
+              // Compound size key
+              const sizeKey = `${p.id}-${sz.size}-${p.name}-${sz.price}-${p.serialNumber || ''}`;
+              list.push({
+                id: p.id,
+                name: p.name,
+                price: sz.price,
+                sizeName: sz.size,
+                warranty,
+                serialNumber: `${serialNumber}-${sz.size.replace(/[^0-9]/g, '')}${quantity > 1 ? `-${i + 1}` : ''}`,
+                qrUrl: qrCodes[sizeKey]
+              });
+            });
+          } else {
+            list.push({
+              id: p.id,
+              name: p.name,
+              price: p.price,
+              warranty,
+              serialNumber: quantity > 1 ? `${serialNumber}-${i + 1}` : serialNumber,
+              qrUrl: qrCodes[baseKey]
+            });
+          }
+        }
+      }
+    });
+
+    return list;
+  }, [filteredProductsForLabels, selectedProductIds, labelPrintMode, qrCodes, labelQuantities]);
+
+  const groupedLabelsToPrint = React.useMemo(() => {
+    const groups: { productId: string; productName: string; labels: typeof labelsToPrint }[] = [];
+    labelsToPrint.forEach(lbl => {
+      let group = groups.find(g => g.productId === lbl.id);
+      if (!group) {
+        group = { productId: lbl.id, productName: lbl.name, labels: [] };
+        groups.push(group);
+      }
+      group.labels.push(lbl);
+    });
+    return groups;
+  }, [labelsToPrint]);
+
+  // Load orders & warranties (Firebase real-time + DB fallback)
+  useEffect(() => {
+    fetchOrders();
+
+    // Subscribe to Firebase Firestore for instant 100% real-time order & warranty updates
+    const unsubOrders = subscribeToOrders((fbOrders) => {
+      if (fbOrders && fbOrders.length > 0) {
+        setOrders(fbOrders);
+      }
+    });
+
+    const unsubWarranties = subscribeToWarranties((fbWarranties) => {
+      if (fbWarranties && fbWarranties.length > 0) {
+        setWarranties(fbWarranties);
+      }
+    });
+
+    return () => {
+      unsubOrders();
+      unsubWarranties();
+    };
+  }, []);
+
+  const fetchOrders = async () => {
+    setLoadingOrders(true);
+    try {
+      const fetched = await getOrdersFromDatabase();
+      setOrders(fetched);
+      const fetchedWarranties = await getWarrantiesFromDatabase();
+      setWarranties(fetchedWarranties);
+    } catch (e) {
+      console.error(e);
+    } finally {
+      setLoadingOrders(false);
+    }
+  };
+
+  const handleDownloadCertificate = async (warranty: WarrantyRequest) => {
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = 1200;
+      canvas.height = 850;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+
+      ctx.fillStyle = '#fdfbf7';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      ctx.strokeStyle = '#c5a880';
+      ctx.lineWidth = 12;
+      ctx.strokeRect(20, 20, canvas.width - 40, canvas.height - 40);
+
+      ctx.strokeStyle = '#1d3e2d';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(32, 32, canvas.width - 64, canvas.height - 64);
+
+      ctx.fillStyle = '#1d3e2d';
+      ctx.font = 'bold 32px "Segoe UI", "Tahoma", "Arial", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('M O R B I D O', canvas.width / 2, 95);
+
+      ctx.fillStyle = '#888888';
+      ctx.font = 'bold 12px "Segoe UI", "Tahoma", "Arial", sans-serif';
+      ctx.fillText('PREMIUM MATTRESSES & BEDDING FACTORY', canvas.width / 2, 118);
+
+      ctx.strokeStyle = '#c5a880';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(canvas.width / 2 - 250, 140);
+      ctx.lineTo(canvas.width / 2 + 250, 140);
+      ctx.stroke();
+
+      ctx.fillStyle = '#1d3e2d';
+      ctx.font = 'bold 40px "Segoe UI", "Tahoma", "Arial", sans-serif';
+      ctx.fillText('شهادة ضمان إلكترونية معتمدة', canvas.width / 2, 200);
+
+      ctx.fillStyle = '#555555';
+      ctx.font = '16px "Segoe UI", "Tahoma", "Arial", sans-serif';
+      ctx.fillText('تؤكد شركة موربيدو للمراتب والمفروشات تفعيل الضمان الرسمي للمنتج الموضح أدناه', canvas.width / 2, 235);
+
+      const cardX = 150;
+      const cardY = 270;
+      const cardW = canvas.width - 300;
+      const cardH = 410;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(cardX, cardY, cardW, cardH);
+      ctx.strokeStyle = '#e8e5e0';
+      ctx.strokeRect(cardX, cardY, cardW, cardH);
+
+      const labelX = 1010;
+      const valueX = 460;
+      const rows = [
+        { label: 'اسم العميل الكريم:', val: warranty.customerName, color: '#1d3e2d', font: 'bold 20px' },
+        { label: 'رقم الموبايل:', val: warranty.phone, color: '#333333', font: 'bold 18px' },
+        { label: 'المنتج المضمون:', val: warranty.productName || warranty.productType, color: '#1d3e2d', font: 'bold 18px' },
+        { label: 'الرقم التسلسلي (S/N):', val: warranty.serialNumber || 'غير متوفر', color: '#333333', font: 'bold 18px' },
+        { label: 'رقم الفاتورة الأصلي:', val: warranty.invoiceNumber, color: '#333333', font: 'bold 18px' },
+        { label: 'تاريخ شراء المنتج:', val: warranty.purchaseDate, color: '#333333', font: 'bold 18px' },
+        { label: 'رمز تفعيل الضمان:', val: warranty.id, color: '#b45309', font: 'bold 18px' },
+        { label: 'تاريخ تفعيل الضمان:', val: warranty.createdAt || new Date().toLocaleDateString('ar-EG'), color: '#15803d', font: 'bold 18px' }
+      ];
+
+      rows.forEach((row, index) => {
+        const y = cardY + 40 + (index * 42);
+        ctx.textAlign = 'right';
+        ctx.fillStyle = '#777777';
+        ctx.font = 'bold 15px "Segoe UI", "Tahoma", "Arial", sans-serif';
+        ctx.fillText(row.label, labelX, y + 5);
+
+        ctx.textAlign = 'left';
+        ctx.fillStyle = row.color;
+        ctx.font = `${row.font} "Segoe UI", "Tahoma", "Arial", sans-serif`;
+        ctx.fillText(row.val, valueX, y + 5);
+      });
+
+      const { jsPDF } = await import('jspdf');
+      const pdf = new jsPDF({
+        orientation: 'landscape',
+        unit: 'px',
+        format: [1200, 850]
+      });
+      const imgData = canvas.toDataURL('image/png');
+      pdf.addImage(imgData, 'PNG', 0, 0, 1200, 850);
+      pdf.save(`شهادة_ضمان_موربيدو_${warranty.id}.pdf`);
+    } catch (err) {
+      console.error('Error generating PDF:', err);
+      triggerToast('تعذر إنشاء شهادة الضمان PDF.');
+    }
+  };
+
+  // Telegram & Bot Security Actions
+  const handleUnlockBot = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (botPasswordInput.trim() === botLockPassword) {
+      setIsBotUnlocked(true);
+      setBotPasswordError('');
+      setBotPasswordInput('');
+      triggerToast('تم فتح قسم إعدادات البوت بنجاح.');
+    } else {
+      setBotPasswordError('كلمة المرور غير صحيحة! يرجى المحاولة مرة أخرى.');
+    }
+  };
+
+  const handleLockBot = () => {
+    setIsBotUnlocked(false);
+    setBotPasswordInput('');
+    setBotPasswordError('');
+    setIsChangingBotPass(false);
+    triggerToast('تم قفل قسم إعدادات البوت.');
+  };
+
+  const handleChangeBotPassword = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (currentPassForChange.trim() !== botLockPassword) {
+      alert('كلمة المرور الحالية غير صحيحة!');
+      return;
+    }
+    if (!newBotPass.trim() || newBotPass.trim().length < 4) {
+      alert('كلمة المرور الجديدة يجب أن تتكون من 4 خانات على الأقل.');
+      return;
+    }
+    if (newBotPass.trim() !== confirmNewBotPass.trim()) {
+      alert('كلمة المرور الجديدة غير متطابقة مع التأكيد!');
+      return;
+    }
+    const updatedPass = newBotPass.trim();
+    localStorage.setItem('morbido_bot_lock_password', updatedPass);
+    setBotLockPassword(updatedPass);
+    setIsChangingBotPass(false);
+    setCurrentPassForChange('');
+    setNewBotPass('');
+    setConfirmNewBotPass('');
+    triggerToast('تم تغيير كلمة مرور قفل البوت بنجاح!');
+  };
+
+  const handleSaveTelegram = () => {
+    localStorage.setItem('morbido_telegram_token', telegramToken.trim());
+    localStorage.setItem('morbido_telegram_chat_id', telegramChatId.trim());
+    triggerToast('تم حفظ إعدادات بوت تلجرام بنجاح.');
+  };
+
+  const handleTestTelegram = async () => {
+    if (!telegramToken.trim() || !telegramChatId.trim()) {
+      alert('الرجاء إدخال التوكن ومعرف الشات أولاً لتجربة الربط.');
+      return;
+    }
+    setTestingTelegram(true);
+    const res = await sendTelegramTestMessage(telegramToken.trim(), telegramChatId.trim());
+    setTestingTelegram(false);
+    if (res.success) {
+      triggerToast('تم إرسال الرسالة التجريبية بنجاح! تفقد تطبيق تلجرام.');
+    } else {
+      alert(`فشل إرسال الرسالة التجريبية:\n${res.message}`);
+    }
+  };
+
+  // Security Actions
+  const handleSaveSecurity = () => {
+    if (!adminPhone.trim() || !adminPassword.trim()) {
+      alert('الرجاء تعبئة حقل الهاتف وحقل كلمة المرور بشكل صحيح.');
+      return;
+    }
+    localStorage.setItem('morbido_admin_phone', adminPhone.trim());
+    localStorage.setItem('morbido_admin_password', adminPassword.trim());
+    triggerToast('تم تعديل بيانات الدخول الخاصة بالأدمن بنجاح!');
+  };
+
+  const handleSaveDesignerSecurity = () => {
+    if (!designerPhone.trim() || !designerPassword.trim()) {
+      alert('الرجاء تعبئة حقل الهاتف وحقل كلمة المرور بشكل صحيح.');
+      return;
+    }
+    localStorage.setItem('morbido_designer_phone', designerPhone.trim());
+    localStorage.setItem('morbido_designer_password', designerPassword.trim());
+    triggerToast('🔐 تم تعديل بيانات الدخول للمصمم بنجاح! يرجى استخدامها في المرة القادمة.');
+  };
+
+  // Products Actions
+  const handleStartEdit = (p: Product) => {
+    setEditingProduct(p);
+    setIsAddingNew(false);
+    setProdName(p.name);
+    setProdPrice(p.price);
+    setProdOldPrice(p.oldPrice);
+    setProdTag(p.tag || '');
+    setProdImageUrl(p.imageUrl);
+    setProdCategory(p.category);
+    setProdDescription(p.description);
+    setProdSizes(p.sizes || []);
+    setProdSerialNumber(p.serialNumber || `MRB-${p.category.substring(0, 3).toUpperCase()}-${Math.random().toString(36).substring(2, 7).toUpperCase()}`);
+  };
+
+  const handleStartAdd = () => {
+    setEditingProduct(null);
+    setIsAddingNew(true);
+    setProdName('');
+    setProdPrice(1000);
+    setProdOldPrice(undefined);
+    setProdTag('');
+    setProdImageUrl('https://images.unsplash.com/photo-1505693416388-ac5ce068fe85?w=600&auto=format&fit=crop&q=60');
+    setProdCategory('mattresses');
+    setProdDescription('');
+    setProdSizes([]);
+    setProdSerialNumber(`MRB-MAT-${Math.random().toString(36).substring(2, 7).toUpperCase()}`);
+  };
+
+  const handleAddSizeOption = () => {
+    if (!newSizeName.trim()) {
+      alert('الرجاء إدخال اسم أو مقاس صحيح (مثال: ١٦٠ × ٢٠٠ سم)');
+      return;
+    }
+    if (newSizePrice <= 0) {
+      alert('الرجاء إدخال سعر صحيح للمقاس.');
+      return;
+    }
+    setProdSizes(prev => [...prev, { 
+      size: newSizeName.trim(), 
+      price: newSizePrice,
+      oldPrice: newSizeOldPrice && newSizeOldPrice > 0 ? newSizeOldPrice : undefined
+    }]);
+    setNewSizeName('');
+    setNewSizePrice(0);
+    setNewSizeOldPrice(undefined);
+  };
+
+  const handleRemoveSizeOption = (idx: number) => {
+    setProdSizes(prev => prev.filter((_, i) => i !== idx));
+  };
+
+  // Reviews Tab Actions
+  const handleAddCustomReview = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newRevName.trim() || !newRevComment.trim()) {
+      alert('الرجاء كتابة اسم المقيم والتعليق بشكل كامل.');
+      return;
+    }
+    const newRev = {
+      id: String(Date.now()),
+      name: newRevName.trim(),
+      location: newRevLocation,
+      productName: newRevProductName || 'موقع موربيدو والخدمة بشكل عام',
+      rating: newRevRating,
+      date: newRevDate.trim() || 'اليوم',
+      comment: newRevComment.trim(),
+      verified: newRevVerified,
+    };
+    if (onUpdateReviews) {
+      onUpdateReviews([newRev, ...reviews]);
+      triggerToast('🎉 تم إضافة التقييم المخصص بنجاح وسينعكس فوراً على الموقع!');
+      // Reset form
+      setNewRevName('');
+      setNewRevComment('');
+      setNewRevDate('اليوم');
+    }
+  };
+
+  const handleDeleteReview = (reviewId: any) => {
+    if (!confirm('هل أنت متأكد من رغبتك في حذف هذا التقييم نهائياً؟')) return;
+    if (onUpdateReviews) {
+      const filtered = reviews.filter(r => String(r.id) !== String(reviewId));
+      onUpdateReviews(filtered);
+      triggerToast('🗑️ تم حذف التقييم بنجاح.');
+    }
+  };
+
+  const handleDeleteProduct = (productId: string) => {
+    if (!confirm('هل أنت متأكد من رغبتك في حذف هذا المنتج نهائياً من المتجر؟')) return;
+    const updated = products.filter(p => p.id !== productId);
+    onUpdateProducts(updated);
+    triggerToast('تم حذف المنتج بنجاح.');
+  };
+
+  const handleSaveProductForm = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!prodName.trim() || !prodImageUrl.trim() || !prodDescription.trim()) {
+      alert('الرجاء ملء جميع الحقول الأساسية للمنتج.');
+      return;
+    }
+
+    if (isAddingNew) {
+      const newId = `${prodCategory}-${Math.random().toString(36).substr(2, 9)}`;
+      const newProd: Product = {
+        id: newId,
+        name: prodName,
+        price: prodPrice,
+        oldPrice: prodOldPrice && prodOldPrice > 0 ? prodOldPrice : undefined,
+        tag: prodTag ? prodTag : undefined,
+        imageUrl: prodImageUrl,
+        category: prodCategory,
+        description: prodDescription,
+        rating: 4.8,
+        specs: {
+          'الخامة الأساسية': prodCategory === 'mattresses' ? 'سوست كربونية قوية مع فوم فاخر' : 'ألياف مجهرية ممتازة',
+          'البلد المصنع': 'مصر (مصانع موربيدو المعتمدة)',
+          'الضمان': 'ضمان حقيقي ١٠ سنوات بختم موربيدو'
+        },
+        sizes: prodSizes.length > 0 ? prodSizes : undefined,
+        serialNumber: prodSerialNumber || `MRB-${prodCategory.substring(0, 3).toUpperCase()}-${Math.random().toString(36).substring(2, 7).toUpperCase()}`
+      };
+      onUpdateProducts([newProd, ...products]);
+      triggerToast('تمت إضافة المنتج الجديد بنجاح!');
+      setIsAddingNew(false);
+    } else if (editingProduct) {
+      const updated = products.map(p => {
+        if (p.id === editingProduct.id) {
+          return {
+            ...p,
+            name: prodName,
+            price: prodPrice,
+            oldPrice: prodOldPrice && prodOldPrice > 0 ? prodOldPrice : undefined,
+            tag: prodTag ? prodTag : undefined,
+            imageUrl: prodImageUrl,
+            category: prodCategory,
+            description: prodDescription,
+            specs: {
+              'الخامة الأساسية': p.specs?.['الخامة الأساسية'] || (prodCategory === 'mattresses' ? 'سوست كربونية قوية مع فوم فاخر' : 'ألياف مجهرية ممتازة'),
+              'البلد المصنع': p.specs?.['البلد المصنع'] || 'مصر (مصانع موربيدو المعتمدة)',
+              'الضمان': p.specs?.['الضمان'] || 'ضمان حقيقي ١٠ سنوات بختم موربيدو',
+              ...p.specs,
+              'الرقم التسلسلي': prodSerialNumber
+            },
+            sizes: prodSizes.length > 0 ? prodSizes : undefined,
+            serialNumber: prodSerialNumber
+          };
+        }
+        return p;
+      });
+      onUpdateProducts(updated);
+      triggerToast('تم تعديل المنتج وحفظ التغييرات بنجاح!');
+      setEditingProduct(null);
+    }
+  };
+
+  // Excel Import Actions
+  const handleDownloadTemplate = () => {
+    const wsData = [
+      {
+        "اسم المنتج": "مرتبة موربيدو رويال الطبية",
+        "القسم": "مراتب",
+        "السعر": 4500,
+        "السعر القديم": 6000,
+        "الضمان": "ضمان حقيقي ١٠ سنوات بختم موربيدو",
+        "رابط الصورة": "https://images.unsplash.com/photo-1505693416388-ac5ce068fe85?w=600",
+        "الوصف": "مرتبة رويال الفاخرة مصممة بنظام السوست المنفصلة لدعم العمود الفقري وتوفير نوم هادئ وصحي.",
+        "المقاسات والأسعار": "120x200: 3000 | 160x200: 4500 | 180x200: 5200"
+      },
+      {
+        "اسم المنتج": "مخدة موربيدو فوم الطبية",
+        "القسم": "مخدات",
+        "السعر": 450,
+        "السعر القديم": 600,
+        "الضمان": "ضمان حقيقي سنتين",
+        "رابط الصورة": "https://images.unsplash.com/photo-1584100936595-c0654b55a2e2?w=600",
+        "الوصف": "مخدة طبية مريحة للغاية مصنوعة من الميموري فوم فائق الجودة لتخفيف آلام الرقبة.",
+        "المقاسات والأسعار": "مقاس قياسي: 450"
+      },
+      {
+        "اسم المنتج": "لحاف فندقي ناعم",
+        "القسم": "مفروشات",
+        "السعر": 1200,
+        "السعر القديم": 1800,
+        "الضمان": "ضمان سنة ضد التكتل",
+        "رابط الصورة": "https://images.unsplash.com/photo-1540518614846-7eded433c457?w=600",
+        "الوصف": "لحاف فندقي حراري فائق النعومة والتدفئة مصنوع من ألياف مايكروفايبر معالجة.",
+        "المقاسات والأسعار": "فردي: 1200 | زوجي: 1600"
+      }
+    ];
+
+    const worksheet = XLSX.utils.json_to_sheet(wsData);
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, "Sheet1");
+    XLSX.writeFile(workbook, "morbido_products_template.xlsx");
+    triggerToast("📥 تم تحميل نموذج ملف الإكسل بنجاح!");
+  };
+
+  const handleExcelUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setIsParsingExcel(true);
+
+    const reader = new FileReader();
+    reader.onload = (evt) => {
+      // Delay slightly to ensure parsing spinner is rendered for large files
+      setTimeout(() => {
+        try {
+          const buffer = evt.target?.result;
+          if (!buffer) {
+            alert('تعذر قراءة بيانات الملف.');
+            setIsParsingExcel(false);
+            return;
+          }
+
+          const workbook = XLSX.read(buffer, { type: 'array' });
+          const sheetName = workbook.SheetNames[0];
+          const worksheet = workbook.Sheets[sheetName];
+          const data = XLSX.utils.sheet_to_json(worksheet, { defval: '' });
+          
+          if (!data || data.length === 0) {
+            alert('الملف فارغ أو لا يحتوي على صفوف بيانات صالحة.');
+            setIsParsingExcel(false);
+            return;
+          }
+
+          const parsedProducts: Product[] = [];
+
+          for (const row of data as any[]) {
+            let name = '';
+            let price = 0;
+            let oldPrice: number | undefined = undefined;
+            let category: Product['category'] = 'mattresses';
+            let imageUrl = 'https://images.unsplash.com/photo-1505693416388-ac5ce068fe85?w=600&auto=format&fit=crop&q=60';
+            let description = '';
+            let warranty = 'ضمان حقيقي ١٠ سنوات بختم موربيدو';
+            let sizesStr = '';
+            let serialNumExcel = '';
+
+            for (const key of Object.keys(row)) {
+              const lowerKey = key.trim().toLowerCase();
+              const val = row[key];
+              if (val === null || val === undefined || val === '') continue;
+
+              if (lowerKey.includes('اسم') || lowerKey.includes('name') || lowerKey.includes('المنتج') || lowerKey.includes('عنوان')) {
+                name = String(val).trim();
+              } else if (lowerKey.includes('سعر قديم') || lowerKey.includes('السعر القديم') || lowerKey.includes('قبل الخصم') || lowerKey.includes('old price') || lowerKey.includes('oldprice')) {
+                const parsed = parseArabicNumber(val);
+                if (parsed > 0) oldPrice = parsed;
+              } else if (lowerKey.includes('سعر') || lowerKey.includes('السعر') || lowerKey.includes('price')) {
+                price = parseArabicNumber(val);
+              } else if (lowerKey.includes('قسم') || lowerKey.includes('تصنيف') || lowerKey.includes('فئة') || lowerKey.includes('category') || lowerKey.includes('class')) {
+                category = matchCategory(String(val));
+              } else if (lowerKey.includes('رابط') || lowerKey.includes('صورة') || lowerKey.includes('الصورة') || lowerKey.includes('image') || lowerKey.includes('url') || lowerKey.includes('link')) {
+                imageUrl = String(val).trim();
+              } else if (lowerKey.includes('وصف') || lowerKey.includes('الوصف') || lowerKey.includes('desc') || lowerKey.includes('details')) {
+                description = String(val).trim();
+              } else if (lowerKey.includes('ضمان') || lowerKey.includes('الضمان') || lowerKey.includes('warranty')) {
+                warranty = String(val).trim();
+              } else if (lowerKey.includes('مقاس') || lowerKey.includes('مقسات') || lowerKey.includes('sizes') || lowerKey.includes('size')) {
+                sizesStr = String(val).trim();
+              } else if (lowerKey.includes('سيريال') || lowerKey.includes('الرقم التسلسلي') || lowerKey.includes('تسلسلي') || lowerKey.includes('serial') || lowerKey.includes('sn')) {
+                serialNumExcel = String(val).trim();
+              }
+            }
+
+            if (!name) continue;
+
+            const sizes = parseSizesAndPrices(sizesStr);
+
+            if (!description) {
+              description = `مرتبة ${name} الطبية الفاخرة المصممة لتوفر أقصى درجات الراحة والدعم للجسم أثناء النوم.`;
+            }
+
+            if (excelTargetCategory !== 'auto') {
+              category = excelTargetCategory as Product['category'];
+            }
+
+            const specs = {
+              'الخامة الأساسية': category === 'mattresses' ? 'سوست كربونية قوية مع فوم فاخر' : 'ألياف مجهرية ممتازة',
+              'البلد المصنع': 'مصر (مصانع موربيدو المعتمدة)',
+              'الضمان': warranty
+            };
+
+            const newId = `${category}-${Math.random().toString(36).substr(2, 9)}`;
+            const finalSerial = serialNumExcel || `MRB-${category.substring(0, 3).toUpperCase()}-${Math.random().toString(36).substring(2, 7).toUpperCase()}`;
+
+            parsedProducts.push({
+              id: newId,
+              name,
+              price: price || 1000,
+              oldPrice,
+              imageUrl: imageUrl || 'https://images.unsplash.com/photo-1505693416388-ac5ce068fe85?w=600&auto=format&fit=crop&q=60',
+              category,
+              description,
+              rating: 4.8,
+              specs,
+              sizes: sizes.length > 0 ? sizes : undefined,
+              serialNumber: finalSerial
+            });
+          }
+
+          if (parsedProducts.length === 0) {
+            alert('لم نتمكن من استخراج منتجات من الملف. يرجى التأكد من وجود عمود يحتوي على (اسم المنتج/السعر/القسم).');
+          } else {
+            setExcelPreviewList(parsedProducts);
+            triggerToast(`📄 تم تحليل (${parsedProducts.length}) منتج من الملف الكبير بنجاح!`);
+          }
+        } catch (err) {
+          console.error(err);
+          alert('حدث خطأ أثناء قراءة ملف الإكسل. يرجى التأكد من صحة الملف وحجم البيانات.');
+        } finally {
+          setIsParsingExcel(false);
+          e.target.value = '';
+        }
+      }, 50);
+    };
+
+    reader.onerror = () => {
+      alert('حدث خطأ أثناء فتح وقراءة الملف.');
+      setIsParsingExcel(false);
+      e.target.value = '';
+    };
+
+    reader.readAsArrayBuffer(file);
+  };
+
+  const handleConfirmImport = () => {
+    if (excelPreviewList.length === 0) return;
+    
+    let updatedProducts: Product[] = [];
+    if (importMode === 'append') {
+      updatedProducts = [...excelPreviewList, ...products];
+    } else {
+      if (!confirm('هل أنت متأكد من رغبتك في حذف كافة المنتجات الحالية واستبدالها بمنتجات ملف الإكسل فقط؟ هذا الإجراء غير قابل للتراجع.')) {
+        return;
+      }
+      updatedProducts = [...excelPreviewList];
+    }
+    
+    onUpdateProducts(updatedProducts);
+    triggerToast(`🎉 تم استيراد (${excelPreviewList.length}) منتج بنجاح وتحديث الكاش الخاص بمتجر موربيدو!`);
+    setExcelPreviewList([]);
+    setShowExcelUploader(false);
+  };
+
+  // Filter orders
+  const filteredOrders = orders.filter(o => 
+    o.id.toLowerCase().includes(orderSearch.toLowerCase()) ||
+    o.customerName.toLowerCase().includes(orderSearch.toLowerCase()) ||
+    o.phone.includes(orderSearch)
+  );
+
+  // Analytics Calculations
+  const totalRevenue = orders.reduce((acc, curr) => acc + (curr.total || 0), 0);
+  const totalOrders = orders.length;
+  const averageOrderValue = totalOrders > 0 ? Math.round(totalRevenue / totalOrders) : 0;
+
+  const codOrders = orders.filter(o => o.paymentMethod === 'cod');
+  const codCount = codOrders.length;
+  const codRevenue = codOrders.reduce((acc, curr) => acc + (curr.total || 0), 0);
+
+  const onlineOrders = orders.filter(o => o.paymentMethod === 'fawaiterk');
+  const onlineCount = onlineOrders.length;
+  const onlineRevenue = onlineOrders.reduce((acc, curr) => acc + (curr.total || 0), 0);
+
+  // Group by category to see what category sells most
+  const categorySalesMap: Record<string, number> = {
+    mattresses: 0,
+    pillows: 0,
+    bedding: 0,
+    'best-sellers': 0
+  };
+
+  const productSalesMap: Record<string, { name: string; quantity: number; revenue: number; category: string }> = {};
+
+  orders.forEach(o => {
+    if (o.items) {
+      o.items.forEach((item: any) => {
+        const prod = item.product;
+        if (!prod) return;
+        const prodId = prod.id || 'unknown';
+        const prodName = prod.name || 'منتج غير معروف';
+        const category = prod.category || 'mattresses';
+        const price = prod.price || 0;
+        const qty = item.quantity || 1;
+
+        if (!productSalesMap[prodId]) {
+          productSalesMap[prodId] = { name: prodName, quantity: 0, revenue: 0, category };
+        }
+        productSalesMap[prodId].quantity += qty;
+        productSalesMap[prodId].revenue += (price * qty);
+
+        if (categorySalesMap[category] !== undefined) {
+          categorySalesMap[category] += (price * qty);
+        } else {
+          categorySalesMap[category] = (price * qty);
+        }
+      });
+    }
+  });
+
+  const topProducts = Object.values(productSalesMap)
+    .sort((a, b) => b.revenue - a.revenue)
+    .slice(0, 5);
+
+  const citySalesMap: Record<string, { count: number; revenue: number }> = {};
+  orders.forEach(o => {
+    const city = o.city || 'غير محدد';
+    if (!citySalesMap[city]) {
+      citySalesMap[city] = { count: 0, revenue: 0 };
+    }
+    citySalesMap[city].count += 1;
+    citySalesMap[city].revenue += (o.total || 0);
+  });
+
+  const citySales = Object.entries(citySalesMap)
+    .map(([city, data]) => ({ city, ...data }))
+    .sort((a, b) => b.revenue - a.revenue)
+    .slice(0, 6);
+
+  return (
+    <div className="fixed inset-0 bg-black/60 backdrop-blur-md z-50 flex items-center justify-center p-0 sm:p-4 overflow-y-auto">
+      <div className="bg-white rounded-none sm:rounded-2xl w-full max-w-5xl shadow-2xl overflow-hidden relative h-full sm:h-auto max-h-[100vh] sm:max-h-[92vh] flex flex-col text-right font-sans animate-in fade-in zoom-in duration-300">
+        
+        {/* Header bar */}
+        <div className="p-4 sm:p-5 border-b border-gray-100 flex justify-between items-center bg-gray-50 flex-shrink-0">
+          <div className="flex items-center gap-2">
+            <Shield className="w-5 h-5 text-primary" />
+            <h2 className="text-lg font-black text-charcoal">
+              {isDesigner ? 'لوحة تحكم مصمم الموقع' : 'لوحة تحكم الإدارة ومتابعة المبيعات'}
+            </h2>
+            <span className="bg-primary/15 text-primary text-xs font-bold px-2 py-0.5 rounded-full">
+              موربيدو بد Morbido
+            </span>
+          </div>
+          <button 
+            onClick={onClose}
+            className="p-1.5 rounded-full hover:bg-200 text-muted-gray hover:text-charcoal transition-colors cursor-pointer"
+          >
+            <X className="w-6 h-6" />
+          </button>
+        </div>
+
+        {/* Navigation Tabs */}
+        <div className="bg-gray-100 border-b border-gray-200 p-2 flex flex-nowrap overflow-x-auto sm:flex-wrap gap-1 justify-start sm:justify-end shrink-0 scrollbar-thin">
+          {isDesigner ? (
+            <>
+              <button
+                onClick={() => setActiveTab('designer_security')}
+                className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
+                  activeTab === 'designer_security' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
+                }`}
+              >
+                <Key className="w-4 h-4" />
+                <span>حساب المصمم والأمان</span>
+              </button>
+
+              <button
+                onClick={() => setActiveTab('designer_phrases')}
+                className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
+                  activeTab === 'designer_phrases' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
+                }`}
+              >
+                <Settings className="w-4 h-4" />
+                <span>تعديل نصوص الموقع</span>
+              </button>
+
+              <button
+                onClick={() => setActiveTab('products')}
+                className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
+                  activeTab === 'products' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
+                }`}
+              >
+                <Package className="w-4 h-4" />
+                <span>إدارة المنتجات والمقاسات</span>
+              </button>
+
+              <button
+                onClick={() => setActiveTab('labels')}
+                className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
+                  activeTab === 'labels' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
+                }`}
+              >
+                <QrCode className="w-4 h-4 text-emerald-600 animate-pulse" />
+                <span>ملصقات الـ QR والباركود</span>
+              </button>
+
+              <button
+                onClick={() => setActiveTab('reviews')}
+                className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
+                  activeTab === 'reviews' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
+                }`}
+              >
+                <Star className="w-4 h-4 text-amber-500" />
+                <span>إدارة التقييمات والآراء</span>
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                onClick={() => setActiveTab('security')}
+                className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
+                  activeTab === 'security' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
+                }`}
+              >
+                <Key className="w-4 h-4" />
+                <span>الحماية والوصول</span>
+              </button>
+
+              <button
+                onClick={() => setActiveTab('gemini_key')}
+                className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
+                  activeTab === 'gemini_key' 
+                    ? 'bg-purple-800 text-white shadow-lg ring-2 ring-purple-300' 
+                    : 'bg-purple-50 hover:bg-purple-100 text-purple-900 border border-purple-200'
+                }`}
+              >
+                <Bot className="w-4 h-4 text-purple-600" />
+                <span>🔑 مفتاح Gemini API (تغذية البوت)</span>
+              </button>
+
+              <button
+                onClick={() => setActiveTab('designer_phrases')}
+                className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
+                  activeTab === 'designer_phrases' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
+                }`}
+              >
+                <Settings className="w-4 h-4" />
+                <span>نصوص الموقع (المصمم)</span>
+              </button>
+
+              <button
+                onClick={() => setActiveTab('telegram')}
+                className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
+                  activeTab === 'telegram' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
+                }`}
+              >
+                <Send className="w-4 h-4" />
+                <span>ربط بوت تلجرام</span>
+                {isBotUnlocked ? (
+                  <Unlock className="w-3.5 h-3.5 text-green-400 mr-0.5" />
+                ) : (
+                  <Lock className="w-3.5 h-3.5 opacity-70 mr-0.5" />
+                )}
+              </button>
+
+              <button
+                onClick={() => setActiveTab('products')}
+                className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
+                  activeTab === 'products' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
+                }`}
+              >
+                <Package className="w-4 h-4" />
+                <span>إدارة المنتجات والمقاسات</span>
+              </button>
+
+              <button
+                onClick={() => setActiveTab('labels')}
+                className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
+                  activeTab === 'labels' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
+                }`}
+              >
+                <QrCode className="w-4 h-4 text-emerald-600 animate-pulse" />
+                <span>ملصقات الـ QR والباركود</span>
+              </button>
+
+              <button
+                onClick={() => setActiveTab('analytics')}
+                className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
+                  activeTab === 'analytics' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
+                }`}
+              >
+                <TrendingUp className="w-4 h-4" />
+                <span>التقارير والأرباح</span>
+              </button>
+
+              <button
+                onClick={() => setActiveTab('orders')}
+                className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
+                  activeTab === 'orders' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
+                }`}
+              >
+                <ShoppingBag className="w-4 h-4" />
+                <span>الطلبات الواردة ({orders.length})</span>
+              </button>
+
+              <button
+                onClick={() => setActiveTab('invoices')}
+                className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
+                  activeTab === 'invoices' ? 'bg-emerald-700 text-white shadow' : 'text-charcoal hover:bg-gray-200'
+                }`}
+              >
+                <ShieldCheck className="w-4 h-4 text-emerald-400" />
+                <span>الضمان الرقمي المفعّل ({warranties.length})</span>
+              </button>
+
+              <button
+                onClick={() => setActiveTab('reviews')}
+                className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
+                  activeTab === 'reviews' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
+                }`}
+              >
+                <Star className="w-4 h-4 text-amber-500" />
+                <span>التقييمات والآراء ({reviews.length})</span>
+              </button>
+
+              <button
+                onClick={() => setActiveTab('coupons')}
+                className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
+                  activeTab === 'coupons' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
+                }`}
+              >
+                <Percent className="w-4 h-4 text-emerald-500" />
+                <span>كوبونات الخصم ({coupons.length})</span>
+              </button>
+
+              <button
+                onClick={() => setActiveTab('shipping')}
+                className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
+                  activeTab === 'shipping' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
+                }`}
+              >
+                <Truck className="w-4 h-4 text-sky-500" />
+                <span>أسعار الشحن والمحافظات</span>
+              </button>
+
+              <button
+                onClick={() => setActiveTab('users')}
+                className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
+                  activeTab === 'users' ? 'bg-purple-700 text-white shadow' : 'text-charcoal hover:bg-gray-200'
+                }`}
+              >
+                <ShieldCheck className="w-4 h-4 text-purple-300" />
+                <span>إدارة الحسابات والصلاحيات (RBAC)</span>
+              </button>
+            </>
+          )}
+        </div>
+
+        {/* Tab Content Body */}
+        <div className="overflow-y-auto p-4 sm:p-6 flex-1 bg-white">
+          
+          {/* TAB 0: ANALYTICS (التقارير والأرباح) */}
+          {activeTab === 'analytics' && (
+            <div className="space-y-6 text-right animate-in fade-in duration-300">
+              
+              {/* Header */}
+              <div className="bg-gradient-to-l from-primary/10 to-transparent p-5 rounded-2xl border-r-4 border-primary">
+                <h3 className="text-base sm:text-lg font-black text-charcoal">📊 تقارير المبيعات وتحليلات الأرباح</h3>
+                <p className="text-xs text-muted-gray mt-1">
+                  تتبع إحصائيات متجرك، ومصادر الدخل، والمحافظات والمنتجات الأكثر مبيعاً بدقة ولحظياً.
+                </p>
+              </div>
+
+              {/* KPI Cards Grid */}
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-sm flex flex-col justify-between">
+                  <div className="flex justify-between items-start">
+                    <span className="p-1.5 bg-green-50 text-green-600 rounded-lg">
+                      <Coins className="w-5 h-5" />
+                    </span>
+                    <span className="text-[10px] font-bold text-muted-gray">إجمالي المبيعات</span>
+                  </div>
+                  <div className="mt-4">
+                    <p className="text-lg sm:text-xl font-black text-charcoal">{totalRevenue.toLocaleString('ar-EG')} ج.م</p>
+                    <p className="text-[10px] text-green-600 font-bold mt-1">
+                      💸 شامل كافة المعاملات
+                    </p>
+                  </div>
+                </div>
+
+                <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-sm flex flex-col justify-between">
+                  <div className="flex justify-between items-start">
+                    <span className="p-1.5 bg-blue-50 text-blue-600 rounded-lg">
+                      <ShoppingBag className="w-5 h-5" />
+                    </span>
+                    <span className="text-[10px] font-bold text-muted-gray">حجم الطلبات</span>
+                  </div>
+                  <div className="mt-4">
+                    <p className="text-lg sm:text-xl font-black text-charcoal">{totalOrders.toLocaleString('ar-EG')} طلب</p>
+                    <p className="text-[10px] text-blue-600 font-bold mt-1">
+                      📈 تم تسجيلها بالكامل
+                    </p>
+                  </div>
+                </div>
+
+                <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-sm flex flex-col justify-between">
+                  <div className="flex justify-between items-start">
+                    <span className="p-1.5 bg-purple-50 text-purple-600 rounded-lg">
+                      <Percent className="w-5 h-5" />
+                    </span>
+                    <span className="text-[10px] font-bold text-muted-gray">متوسط قيمة الطلب</span>
+                  </div>
+                  <div className="mt-4">
+                    <p className="text-lg sm:text-xl font-black text-charcoal">{averageOrderValue.toLocaleString('ar-EG')} ج.م</p>
+                    <p className="text-[10px] text-purple-600 font-bold mt-1">
+                      ⭐ لكل عميل منفرد
+                    </p>
+                  </div>
+                </div>
+
+                <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-sm flex flex-col justify-between">
+                  <div className="flex justify-between items-start">
+                    <span className="p-1.5 bg-amber-50 text-amber-600 rounded-lg">
+                      <CheckCircle2 className="w-5 h-5" />
+                    </span>
+                    <span className="text-[10px] font-bold text-muted-gray">المبالغ المحصلة</span>
+                  </div>
+                  <div className="mt-4">
+                    <p className="text-lg sm:text-xl font-black text-charcoal">
+                      {orders.filter(o => o.paymentStatus === 'paid').reduce((acc, curr) => acc + (curr.total || 0), 0).toLocaleString('ar-EG')} ج.م
+                    </p>
+                    <p className="text-[10px] text-amber-600 font-bold mt-1">
+                      ✅ تم دفعها أو استلامها
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Payment Methods and Category Share */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                
+                {/* Payment Breakdown */}
+                <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-sm space-y-4">
+                  <h4 className="font-extrabold text-charcoal text-xs sm:text-sm border-b pb-2">💳 توزيع طرق الدفع المفضلة</h4>
+                  
+                  <div className="space-y-4">
+                    <div>
+                      <div className="flex justify-between text-xs font-bold mb-1">
+                        <span className="text-blue-600 font-mono">
+                          {codRevenue.toLocaleString('ar-EG')} ج.م ({codCount} طلبات)
+                        </span>
+                        <span className="text-charcoal">الدفع عند الاستلام (COD)</span>
+                      </div>
+                      <div className="w-full bg-gray-100 h-2.5 rounded-full overflow-hidden">
+                        <div 
+                          className="bg-blue-500 h-full rounded-full transition-all duration-500" 
+                          style={{ width: `${totalRevenue > 0 ? (codRevenue / totalRevenue) * 100 : 0}%` }}
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="flex justify-between text-xs font-bold mb-1">
+                        <span className="text-teal-600 font-mono">
+                          {onlineRevenue.toLocaleString('ar-EG')} ج.م ({onlineCount} طلبات)
+                        </span>
+                        <span className="text-charcoal">دفع إلكتروني (فواتيرك)</span>
+                      </div>
+                      <div className="w-full bg-gray-100 h-2.5 rounded-full overflow-hidden">
+                        <div 
+                          className="bg-teal-500 h-full rounded-full transition-all duration-500" 
+                          style={{ width: `${totalRevenue > 0 ? (onlineRevenue / totalRevenue) * 100 : 0}%` }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="bg-gray-50 p-3 rounded-lg flex justify-between items-center text-[11px] text-muted-gray">
+                    <span>نسبة الدفع الإلكتروني: <strong className="text-teal-600 font-bold">{totalRevenue > 0 ? Math.round((onlineRevenue / totalRevenue) * 100) : 0}%</strong></span>
+                    <span>نسبة الدفع عند الاستلام: <strong className="text-blue-600 font-bold">{totalRevenue > 0 ? Math.round((codRevenue / totalRevenue) * 100) : 0}%</strong></span>
+                  </div>
+                </div>
+
+                {/* Category Sales Breakdown */}
+                <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-sm space-y-4">
+                  <h4 className="font-extrabold text-charcoal text-xs sm:text-sm border-b pb-2">🛍️ المبيعات حسب فئات المتجر</h4>
+                  
+                  <div className="space-y-3.5">
+                    {/* Mattresses */}
+                    <div>
+                      <div className="flex justify-between text-xs font-bold mb-1">
+                        <span className="text-primary font-mono">{categorySalesMap['mattresses'].toLocaleString('ar-EG')} ج.م</span>
+                        <span className="text-charcoal">المراتب الطبية الفاخرة</span>
+                      </div>
+                      <div className="w-full bg-gray-100 h-2.5 rounded-full overflow-hidden">
+                        <div 
+                          className="bg-primary h-full rounded-full" 
+                          style={{ width: `${totalRevenue > 0 ? (categorySalesMap['mattresses'] / totalRevenue) * 100 : 0}%` }}
+                        />
+                      </div>
+                    </div>
+
+                    {/* Pillows */}
+                    <div>
+                      <div className="flex justify-between text-xs font-bold mb-1">
+                        <span className="text-purple-600 font-mono">{categorySalesMap['pillows'].toLocaleString('ar-EG')} ج.م</span>
+                        <span className="text-charcoal">المخدات الطبية</span>
+                      </div>
+                      <div className="w-full bg-gray-100 h-2.5 rounded-full overflow-hidden">
+                        <div 
+                          className="bg-purple-500 h-full rounded-full" 
+                          style={{ width: `${totalRevenue > 0 ? (categorySalesMap['pillows'] / totalRevenue) * 100 : 0}%` }}
+                        />
+                      </div>
+                    </div>
+
+                    {/* Bedding */}
+                    <div>
+                      <div className="flex justify-between text-xs font-bold mb-1">
+                        <span className="text-rose-600 font-mono">{categorySalesMap['bedding'].toLocaleString('ar-EG')} ج.م</span>
+                        <span className="text-charcoal">المفروشات الفندقية</span>
+                      </div>
+                      <div className="w-full bg-gray-100 h-2.5 rounded-full overflow-hidden">
+                        <div 
+                          className="bg-rose-500 h-full rounded-full" 
+                          style={{ width: `${totalRevenue > 0 ? (categorySalesMap['bedding'] / totalRevenue) * 100 : 0}%` }}
+                        />
+                      </div>
+                    </div>
+
+                    {/* Best sellers */}
+                    <div>
+                      <div className="flex justify-between text-xs font-bold mb-1">
+                        <span className="text-amber-600 font-mono">{categorySalesMap['best-sellers'].toLocaleString('ar-EG')} ج.م</span>
+                        <span className="text-charcoal">الأكثر مبيعاً</span>
+                      </div>
+                      <div className="w-full bg-gray-100 h-2.5 rounded-full overflow-hidden">
+                        <div 
+                          className="bg-amber-500 h-full rounded-full" 
+                          style={{ width: `${totalRevenue > 0 ? (categorySalesMap['best-sellers'] / totalRevenue) * 100 : 0}%` }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+              </div>
+
+              {/* Leaderboard & Location sales */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                
+                {/* Top Selling Products */}
+                <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-sm space-y-4">
+                  <div className="border-b pb-2">
+                    <h4 className="font-extrabold text-charcoal text-xs sm:text-sm">🏆 المنتجات الـ 5 الأكثر مبيعاً ورواجاً</h4>
+                    <p className="text-[10px] text-muted-gray mt-0.5">مرتبة تنازلياً حسب إجمالي الإيرادات المتحققة.</p>
+                  </div>
+
+                  {topProducts.length === 0 ? (
+                    <p className="text-xs text-muted-gray text-center py-8">لا توجد بيانات مبيعات للمنتجات حالياً.</p>
+                  ) : (
+                    <div className="space-y-3">
+                      {topProducts.map((p, index) => (
+                        <div key={index} className="flex justify-between items-center text-xs border-b border-gray-50 pb-2 last:border-0 last:pb-0">
+                          <div className="text-left">
+                            <span className="font-extrabold text-primary font-mono">{p.revenue.toLocaleString('ar-EG')} ج.م</span>
+                            <span className="text-muted-gray block text-[10px]">الكمية المباعة: {p.quantity} وحدة</span>
+                          </div>
+                          <div className="text-right flex items-center gap-2">
+                            <span className="w-5 h-5 bg-primary/10 text-primary font-black rounded-full flex items-center justify-center text-[10px]">
+                              {index + 1}
+                            </span>
+                            <span className="font-bold text-charcoal line-clamp-1 max-w-[200px]">{p.name}</span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Geographical Analysis */}
+                <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-sm space-y-4">
+                  <div className="border-b pb-2">
+                    <h4 className="font-extrabold text-charcoal text-xs sm:text-sm flex items-center gap-1 justify-end">
+                      <Map className="w-4 h-4 text-primary" />
+                      <span>📍 تحليل طلبات المحافظات والمدن</span>
+                    </h4>
+                    <p className="text-[10px] text-muted-gray mt-0.5">توزيع حجم الطلبات والأرباح حسب عناوين الشحن.</p>
+                  </div>
+
+                  {citySales.length === 0 ? (
+                    <p className="text-xs text-muted-gray text-center py-8">لا توجد بيانات جغرافية للطلبات بعد.</p>
+                  ) : (
+                    <div className="space-y-3">
+                      {citySales.map((c, index) => (
+                        <div key={index} className="space-y-1">
+                          <div className="flex justify-between items-center text-xs">
+                            <div className="text-left font-mono text-muted-gray">
+                              <span className="font-bold text-charcoal">{c.revenue.toLocaleString('ar-EG')} ج.م</span>
+                              <span className="mr-1.5 text-[10px]">({c.count} طلبات)</span>
+                            </div>
+                            <span className="font-bold text-charcoal">{c.city}</span>
+                          </div>
+                          <div className="w-full bg-gray-100 h-1.5 rounded-full overflow-hidden">
+                            <div 
+                              className="bg-primary/75 h-full rounded-full" 
+                              style={{ width: `${totalRevenue > 0 ? (c.revenue / totalRevenue) * 100 : 0}%` }}
+                            />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+              </div>
+
+            </div>
+          )}
+
+          {/* TAB 0.5: LABELS & QR PRINTING */}
+          {activeTab === 'labels' && (
+            <div className="space-y-6 text-right animate-in fade-in duration-300">
+              
+              {/* Header Banner */}
+              <div className="bg-gradient-to-l from-emerald-500/10 to-transparent p-5 rounded-2xl border-r-4 border-emerald-600 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+                <div className="text-right">
+                  <h3 className="text-base sm:text-lg font-black text-emerald-900 flex items-center gap-2 justify-end">
+                    <QrCode className="w-5 h-5 text-emerald-600 animate-pulse" />
+                    <span>طباعة ملصقات الباركود والـ QR Code للمنتجات</span>
+                  </h3>
+                  <p className="text-xs text-emerald-800/80 mt-1 leading-relaxed">
+                    قم بتوليد ملصقات مخصصة لكل منتج تحتوي على رمز الاستجابة السريعة (QR Code) الذي يفتح صفحة المنتج مباشرة في المتجر عند مسحه بالهاتف، بالإضافة للرقم التسلسلي (سيريال) لحصر معروضات المحل.
+                  </p>
+                </div>
+                
+                <div className="flex flex-wrap items-center gap-2 self-end md:self-auto shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setShowQuickAddMattress(!showQuickAddMattress)}
+                    className="bg-emerald-700 hover:bg-emerald-800 text-white font-black text-xs px-3.5 py-2.5 rounded-xl shadow-md transition-all active:scale-95 flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>{showQuickAddMattress ? 'إغلاق نموذج المرتبة' : 'إنشاء مرتبة جديدة وسيريال'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleGenerateMissingSerials}
+                    className="bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs px-3 py-2.5 rounded-xl shadow-md transition-all active:scale-95 flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <RefreshCw className="w-4 h-4 animate-spin-slow" />
+                    <span>توليد تلقائي للسيريال المفقود</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Quick Add Custom Mattress Form (Expanded on demand) */}
+              {showQuickAddMattress && (
+                <form 
+                  onSubmit={handleQuickCreateMattressWithSerial}
+                  className="bg-emerald-50/90 border-2 border-emerald-200 p-5 rounded-2xl space-y-4 shadow-sm animate-in fade-in zoom-in-95 duration-200 text-right"
+                >
+                  <div className="flex justify-between items-center border-b border-emerald-200 pb-2">
+                    <span className="text-[10px] font-bold text-emerald-700 bg-white px-2 py-0.5 rounded-full border border-emerald-200">
+                      توليد فوري للضمان والباركود
+                    </span>
+                    <h4 className="font-extrabold text-xs sm:text-sm text-emerald-900 flex items-center gap-1.5 justify-end">
+                      <Sparkles className="w-4 h-4 text-emerald-600" />
+                      <span>تصنيع / تسجيل مرتبة جديدة برقم تسلسلي لتفعيل الضمان وتوليد باركود</span>
+                    </h4>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 text-right">
+                    <div>
+                      <label className="text-[11px] font-extrabold text-charcoal block mb-1">اسم المرتبة / المنتج *</label>
+                      <input
+                        type="text"
+                        required
+                        value={quickMattressName}
+                        onChange={(e) => setQuickMattressName(e.target.value)}
+                        placeholder="مثال: مرتبة موربيدو دريمز الطبية"
+                        className="w-full bg-white border border-emerald-200 rounded-xl px-3 py-1.5 text-xs font-bold text-right focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="text-[11px] font-extrabold text-charcoal block mb-1">قسم المنتج</label>
+                      <select
+                        value={quickMattressCategory}
+                        onChange={(e) => setQuickMattressCategory(e.target.value)}
+                        className="w-full bg-white border border-emerald-200 rounded-xl px-3 py-1.5 text-xs font-bold text-right focus:ring-2 focus:ring-emerald-500 focus:outline-none cursor-pointer"
+                      >
+                        {CATEGORIES.filter(c => c.id !== 'all' && c.id !== 'best-sellers').map(cat => (
+                          <option key={cat.id} value={cat.id}>{cat.name}</option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="text-[11px] font-extrabold text-charcoal block mb-1">السعر (ج.م)</label>
+                      <input
+                        type="number"
+                        min="100"
+                        value={quickMattressPrice}
+                        onChange={(e) => setQuickMattressPrice(parseFloat(e.target.value) || 0)}
+                        className="w-full bg-white border border-emerald-200 rounded-xl px-3 py-1.5 text-xs font-bold font-mono text-right focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="text-[11px] font-extrabold text-charcoal block mb-1">المقاس الرئيسي</label>
+                      <input
+                        type="text"
+                        value={quickMattressSize}
+                        onChange={(e) => setQuickMattressSize(e.target.value)}
+                        placeholder="مثال: ١٦٠ × ٢٠٠ سم"
+                        className="w-full bg-white border border-emerald-200 rounded-xl px-3 py-1.5 text-xs font-bold text-right focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-right">
+                    <div>
+                      <div className="flex justify-between items-center mb-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const catCode = (quickMattressCategory || 'MAT').substring(0, 3).toUpperCase();
+                            const randHash = Math.random().toString(36).substring(2, 7).toUpperCase();
+                            setQuickMattressSerial(`MRB-${catCode}-${randHash}`);
+                          }}
+                          className="text-[10px] text-emerald-700 hover:underline font-bold cursor-pointer"
+                        >
+                          🔄 توليد سيريال عشوائي
+                        </button>
+                        <label className="text-[11px] font-extrabold text-charcoal">الرقم التسلسلي (السيريال للضمان)</label>
+                      </div>
+                      <input
+                        type="text"
+                        value={quickMattressSerial}
+                        onChange={(e) => setQuickMattressSerial(e.target.value)}
+                        placeholder="اتركه فارغاً للتوليد التلقائي (مثال: MRB-MAT-98X42)"
+                        className="w-full bg-white border border-emerald-200 rounded-xl px-3 py-1.5 text-xs font-mono font-bold text-right focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="text-[11px] font-extrabold text-charcoal block mb-1">مدة ونص الضمان المعروض على الملصق</label>
+                      <input
+                        type="text"
+                        value={quickMattressWarranty}
+                        onChange={(e) => setQuickMattressWarranty(e.target.value)}
+                        placeholder="مثال: ضمان حقيقي ١٠ سنوات من مصانع موربيدو"
+                        className="w-full bg-white border border-emerald-200 rounded-xl px-3 py-1.5 text-xs font-bold text-right focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="pt-1 flex flex-wrap justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowQuickAddMattress(false)}
+                      className="bg-gray-200 hover:bg-gray-300 text-charcoal font-bold text-xs px-3 py-2 rounded-xl transition-all cursor-pointer"
+                    >
+                      إلغاء
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => handleQuickCreateMattressWithSerial(e, false)}
+                      className="bg-emerald-100 hover:bg-emerald-200 text-emerald-900 font-bold text-xs px-4 py-2 rounded-xl transition-all cursor-pointer"
+                    >
+                      حفظ فقط (بدون طباعة)
+                    </button>
+                    <button
+                      type="submit"
+                      className="bg-emerald-700 hover:bg-emerald-800 text-white font-black text-xs px-5 py-2 rounded-xl shadow-md transition-all active:scale-95 flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Printer className="w-4 h-4" />
+                      <span>حفظ المرتبة وطباعة الملصق والباركود فوراً 🖨️</span>
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {/* Filters & Mode Selection */}
+              <div className="bg-gray-50 p-4 rounded-2xl border border-gray-200 grid grid-cols-1 md:grid-cols-4 gap-4">
+                {/* Search */}
+                <div>
+                  <label className="text-xs font-black text-charcoal block mb-1">ابحث باسم المنتج أو السيريال</label>
+                  <div className="relative">
+                    <Search className="absolute right-3 top-2.5 w-4 h-4 text-gray-400" />
+                    <input
+                      type="text"
+                      value={labelSearch}
+                      onChange={(e) => setLabelSearch(e.target.value)}
+                      placeholder="ابحث هنا..."
+                      className="w-full bg-white border border-gray-200 rounded-xl pr-9 pl-3 py-1.5 text-xs focus:ring-1 focus:ring-primary focus:outline-none text-right font-medium"
+                    />
+                  </div>
+                </div>
+
+                {/* Category Dropdown */}
+                <div>
+                  <label className="text-xs font-black text-charcoal block mb-1 font-sans">تصفية حسب القسم</label>
+                  <select
+                    value={labelFilterCategory}
+                    onChange={(e) => setLabelFilterCategory(e.target.value)}
+                    className="w-full bg-white border border-gray-200 rounded-xl px-3 py-1.5 text-xs focus:ring-1 focus:ring-primary focus:outline-none text-right font-bold cursor-pointer"
+                  >
+                    <option value="all">كل الأقسام</option>
+                    {CATEGORIES.filter(c => c.id !== 'all' && c.id !== 'best-sellers').map(cat => (
+                      <option key={cat.id} value={cat.id}>{cat.name}</option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* Print Mode */}
+                <div>
+                  <label className="text-xs font-black text-charcoal block mb-1">طريقة الطباعة للمنتج</label>
+                  <select
+                    value={labelPrintMode}
+                    onChange={(e) => setLabelPrintMode(e.target.value as any)}
+                    className="w-full bg-white border border-gray-200 rounded-xl px-3 py-1.5 text-xs focus:ring-1 focus:ring-primary focus:outline-none text-right font-bold cursor-pointer"
+                  >
+                    <option value="base">ملصق واحد للمنتج (بالسعر الأساسي)</option>
+                    <option value="sizes">ملصقات منفصلة لجميع مقاسات المنتج</option>
+                  </select>
+                </div>
+
+                {/* Print Trigger */}
+                <div className="flex items-end">
+                  <button
+                    onClick={handlePrintLabels}
+                    className="w-full bg-primary hover:bg-primary-hover text-white font-black text-xs py-2.5 rounded-xl shadow-lg transition-all active:scale-95 flex items-center justify-center gap-1.5 cursor-pointer"
+                    disabled={labelsToPrint.length === 0}
+                  >
+                    <Printer className="w-4 h-4" />
+                    <span>بدء طباعة الملصقات ({labelsToPrint.length})</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* التحكم الفوري في مقاس الباركود والكلام */}
+              <div className="bg-white p-5 rounded-2xl border border-gray-200 grid grid-cols-1 md:grid-cols-3 gap-6 text-right shadow-sm">
+                {/* التحكم في حجم الـ QR */}
+                <div className="space-y-3">
+                  <div className="flex justify-between items-center">
+                    <span className="text-[11px] font-mono font-black text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-lg">
+                      {(labelQrSizeMultiplier * 100).toFixed(0)}%
+                    </span>
+                    <label className="text-xs font-black text-charcoal">📏 حجم رمز الـ QR Code</label>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <span className="text-[10px] text-muted-gray font-bold">صغير جداً</span>
+                    <input
+                      type="range"
+                      min="0.5"
+                      max="1.8"
+                      step="0.05"
+                      value={labelQrSizeMultiplier}
+                      onChange={(e) => setLabelQrSizeMultiplier(parseFloat(e.target.value))}
+                      className="w-full accent-emerald-600 cursor-pointer h-1.5 bg-gray-100 rounded-lg"
+                    />
+                    <span className="text-[10px] text-muted-gray font-bold">كبير جداً</span>
+                  </div>
+                  <div className="flex gap-2 justify-end mt-1">
+                    <button
+                      type="button"
+                      onClick={() => setLabelQrSizeMultiplier(0.7)}
+                      className={`text-[10px] font-bold px-2.5 py-1 rounded-xl transition-all cursor-pointer ${labelQrSizeMultiplier === 0.7 ? 'bg-emerald-600 text-white' : 'bg-gray-100 hover:bg-gray-200 text-charcoal'}`}
+                    >
+                      صغير (70%)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setLabelQrSizeMultiplier(1.0)}
+                      className={`text-[10px] font-bold px-2.5 py-1 rounded-xl transition-all cursor-pointer ${labelQrSizeMultiplier === 1.0 ? 'bg-emerald-600 text-white' : 'bg-gray-100 hover:bg-gray-200 text-charcoal'}`}
+                    >
+                      طبيعي (100%)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setLabelQrSizeMultiplier(1.4)}
+                      className={`text-[10px] font-bold px-2.5 py-1 rounded-xl transition-all cursor-pointer ${labelQrSizeMultiplier === 1.4 ? 'bg-emerald-600 text-white' : 'bg-gray-100 hover:bg-gray-200 text-charcoal'}`}
+                    >
+                      كبير (140%)
+                    </button>
+                  </div>
+                </div>
+
+                {/* التحكم في حجم الخط والكلمات */}
+                <div className="space-y-3">
+                  <div className="flex justify-between items-center">
+                    <span className="text-[11px] font-mono font-black text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-lg">
+                      {(labelTextSizeMultiplier * 100).toFixed(0)}%
+                    </span>
+                    <label className="text-xs font-black text-charcoal">✍️ حجم خط الكلام والنصوص</label>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <span className="text-[10px] text-muted-gray font-bold">صغير جداً</span>
+                    <input
+                      type="range"
+                      min="0.6"
+                      max="1.6"
+                      step="0.05"
+                      value={labelTextSizeMultiplier}
+                      onChange={(e) => setLabelTextSizeMultiplier(parseFloat(e.target.value))}
+                      className="w-full accent-emerald-600 cursor-pointer h-1.5 bg-gray-100 rounded-lg"
+                    />
+                    <span className="text-[10px] text-muted-gray font-bold">كبير جداً</span>
+                  </div>
+                  <div className="flex gap-2 justify-end mt-1">
+                    <button
+                      type="button"
+                      onClick={() => setLabelTextSizeMultiplier(0.8)}
+                      className={`text-[10px] font-bold px-2.5 py-1 rounded-xl transition-all cursor-pointer ${labelTextSizeMultiplier === 0.8 ? 'bg-emerald-600 text-white' : 'bg-gray-100 hover:bg-gray-200 text-charcoal'}`}
+                    >
+                      صغير (80%)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setLabelTextSizeMultiplier(1.0)}
+                      className={`text-[10px] font-bold px-2.5 py-1 rounded-xl transition-all cursor-pointer ${labelTextSizeMultiplier === 1.0 ? 'bg-emerald-600 text-white' : 'bg-gray-100 hover:bg-gray-200 text-charcoal'}`}
+                    >
+                      طبيعي (100%)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setLabelTextSizeMultiplier(1.3)}
+                      className={`text-[10px] font-bold px-2.5 py-1 rounded-xl transition-all cursor-pointer ${labelTextSizeMultiplier === 1.3 ? 'bg-emerald-600 text-white' : 'bg-gray-100 hover:bg-gray-200 text-charcoal'}`}
+                    >
+                      كبير (130%)
+                    </button>
+                  </div>
+                </div>
+
+                {/* خيارات تنسيق وتقسيم الطباعة */}
+                <div className="space-y-3 bg-emerald-50/50 p-4 rounded-xl border border-emerald-100 flex flex-col justify-between">
+                  <div className="space-y-2.5">
+                    <div className="flex justify-between items-center border-b border-emerald-100 pb-1.5 mb-1.5">
+                      <span className="text-[10px] font-mono font-black text-emerald-700 bg-white border border-emerald-100 px-1.5 py-0.5 rounded-md">جديد</span>
+                      <label className="text-xs font-black text-charcoal">⚙️ خيارات تنسيق الطباعة</label>
+                    </div>
+                    <label className="flex items-center gap-2 justify-end cursor-pointer group select-none">
+                      <span className="text-[10px] sm:text-[11px] text-emerald-900 font-extrabold group-hover:text-emerald-700 transition-colors">
+                        📜 طباعة كل باركود في صفحة خاصة مستقلة (100% صفحة لكل ملصق)
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={labelSingleBarcodePerPage}
+                        onChange={(e) => setLabelSingleBarcodePerPage(e.target.checked)}
+                        className="rounded text-emerald-600 focus:ring-emerald-500 cursor-pointer w-4 h-4 shrink-0 accent-emerald-600"
+                      />
+                    </label>
+
+                    <label className="flex items-center gap-2 justify-end cursor-pointer group select-none">
+                      <span className="text-[10px] sm:text-[11px] text-charcoal font-bold group-hover:text-emerald-700 transition-colors">
+                        فصل كل منتج في صفحة مستقلة تلقائياً
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={labelSeparateProducts}
+                        onChange={(e) => setLabelSeparateProducts(e.target.checked)}
+                        className="rounded text-emerald-600 focus:ring-emerald-500 cursor-pointer w-4 h-4 shrink-0 accent-emerald-600"
+                      />
+                    </label>
+
+                    <label className="flex items-center gap-2 justify-end cursor-pointer group select-none">
+                      <span className="text-[10px] sm:text-[11px] text-charcoal font-bold group-hover:text-emerald-700 transition-colors">
+                        رسم خطوط فاصلة ومقص (✂️) بين المنتجات
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={labelShowCutLines}
+                        onChange={(e) => setLabelShowCutLines(e.target.checked)}
+                        className="rounded text-emerald-600 focus:ring-emerald-500 cursor-pointer w-4 h-4 shrink-0 accent-emerald-600"
+                      />
+                    </label>
+                  </div>
+                  <p className="text-[9px] text-emerald-800 leading-relaxed font-medium">
+                    يساعدك هذا الإعداد عند طباعة كميات كبيرة، حيث يعزل ملصقات كل صنف لوحده في صفحة جديدة مستقلة أو يضع خطوط قص واضحة تسهيلاً للقص والفرز.
+                  </p>
+                </div>
+              </div>
+
+              {/* Layout Content Grid */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                
+                {/* Right Column: Product Selector (5 cols) */}
+                <div className="lg:col-span-5 bg-white p-4 rounded-2xl border border-gray-200 space-y-4">
+                  <div className="flex justify-between items-center border-b pb-2">
+                    <div className="flex gap-1.5">
+                      <button
+                        onClick={() => setSelectedProductIds(filteredProductsForLabels.map(p => p.id))}
+                        className="text-[10px] text-primary hover:underline font-bold cursor-pointer"
+                      >
+                        تحديد الكل
+                      </button>
+                      <span className="text-[10px] text-gray-300">|</span>
+                      <button
+                        onClick={() => {
+                          const filteredIds = filteredProductsForLabels.map(p => p.id);
+                          setSelectedProductIds(prev => prev.filter(id => !filteredIds.includes(id)));
+                        }}
+                        className="text-[10px] text-red-500 hover:underline font-bold cursor-pointer"
+                      >
+                        إلغاء التحديد
+                      </button>
+                    </div>
+                    <span className="font-bold text-xs text-charcoal">اختر المنتجات المراد طباعتها</span>
+                  </div>
+
+                  {/* لوحة التحكم الجماعي بالكمية */}
+                  <div className="bg-emerald-50/60 p-3 rounded-xl border border-emerald-100 flex flex-col gap-2 text-right">
+                    <span className="text-[11px] font-black text-emerald-800">⚡ التحكم الجماعي بالكمية (للعدد المحدد):</span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleApplyBulkQuantity}
+                        className="bg-emerald-600 hover:bg-emerald-700 text-white font-black text-[10px] px-3.5 py-1.5 rounded-lg shadow-sm transition-all active:scale-95 cursor-pointer whitespace-nowrap"
+                      >
+                        تطبيق العدد على الكل المحدد ({selectedProductIds.length})
+                      </button>
+                      <input
+                        type="number"
+                        min="1"
+                        value={bulkQuantity}
+                        onChange={(e) => {
+                          const val = parseInt(e.target.value);
+                          setBulkQuantity(isNaN(val) ? 1 : Math.max(1, val));
+                        }}
+                        className="w-full text-center text-xs font-black text-charcoal font-mono bg-white border border-gray-200 rounded-lg py-1 px-2 focus:ring-1 focus:ring-emerald-500 focus:outline-none"
+                        placeholder="الكمية..."
+                      />
+                    </div>
+                    <p className="text-[9px] text-emerald-700/80 leading-relaxed">أدخل الرقم بالأعلى ثم اضغط "تطبيق" لتعيين نفس العدد دفعة واحدة لكل المنتجات التي حددتها.</p>
+                  </div>
+
+                  <div className="space-y-2.5 max-h-[500px] overflow-y-auto pr-1">
+                    {filteredProductsForLabels.length === 0 ? (
+                      <p className="text-center py-8 text-muted-gray text-xs">لا توجد منتجات مطابقة للبحث حالياً.</p>
+                    ) : (
+                      filteredProductsForLabels.map(p => {
+                        const isSelected = selectedProductIds.includes(p.id);
+                        return (
+                          <div 
+                            key={p.id}
+                            onClick={() => {
+                              if (isSelected) {
+                                setSelectedProductIds(prev => prev.filter(id => id !== p.id));
+                              } else {
+                                setSelectedProductIds(prev => [...prev, p.id]);
+                              }
+                            }}
+                            className={`flex items-center justify-between p-2.5 rounded-xl border transition-all cursor-pointer select-none ${
+                              isSelected ? 'border-primary/50 bg-primary/5' : 'border-gray-100 hover:bg-gray-50'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2">
+                              <input
+                                type="checkbox"
+                                checked={isSelected}
+                                readOnly
+                                className="rounded text-primary focus:ring-primary cursor-pointer w-4 h-4"
+                              />
+                              
+                              {/* معداد النسخ المطبوعة */}
+                              <div 
+                                className={`flex items-center border border-gray-200 rounded-lg bg-gray-50/50 p-0.5 gap-1 transition-all ${isSelected ? 'opacity-100 scale-100 font-bold' : 'opacity-40 pointer-events-none scale-95'}`}
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setLabelQuantities(prev => ({
+                                      ...prev,
+                                      [p.id]: Math.max(1, (prev[p.id] || 1) - 1)
+                                    }));
+                                  }}
+                                  className="w-5 h-5 rounded bg-white hover:bg-gray-100 text-charcoal border border-gray-200 flex items-center justify-center text-[10px] font-bold cursor-pointer shadow-sm shrink-0"
+                                >
+                                  -
+                                </button>
+                                <input
+                                  type="number"
+                                  min="1"
+                                  value={labelQuantities[p.id] !== undefined ? labelQuantities[p.id] : 1}
+                                  onChange={(e) => {
+                                    const val = parseInt(e.target.value);
+                                    setLabelQuantities(prev => ({
+                                      ...prev,
+                                      [p.id]: isNaN(val) ? 1 : Math.max(1, val)
+                                    }));
+                                    if (!isSelected) {
+                                      setSelectedProductIds(prev => [...prev, p.id]);
+                                    }
+                                  }}
+                                  className="w-9 h-5 text-center text-[10px] font-black text-charcoal font-mono bg-white border border-gray-200 rounded focus:ring-1 focus:ring-primary focus:outline-none focus:border-primary shrink-0 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setLabelQuantities(prev => ({
+                                      ...prev,
+                                      [p.id]: (prev[p.id] || 1) + 1
+                                    }));
+                                    if (!isSelected) {
+                                      setSelectedProductIds(prev => [...prev, p.id]);
+                                    }
+                                  }}
+                                  className="w-5 h-5 rounded bg-white hover:bg-gray-100 text-charcoal border border-gray-200 flex items-center justify-center text-[10px] font-bold cursor-pointer shadow-sm shrink-0"
+                                >
+                                  +
+                                </button>
+                              </div>
+                            </div>
+                            
+                            <div className="flex items-center gap-2.5 text-right flex-1 justify-end pr-3">
+                              <div className="w-full">
+                                <h4 className="font-bold text-xs text-charcoal">{p.name}</h4>
+                                <div className="flex items-center gap-1.5 justify-end mt-1 flex-wrap">
+                                  {editingSerialProductId === p.id ? (
+                                    <div className="flex items-center gap-1 bg-white p-1 rounded-lg border border-primary shadow-sm mt-1">
+                                      <input
+                                        type="text"
+                                        value={tempSerialValue}
+                                        onChange={(e) => setTempSerialValue(e.target.value)}
+                                        placeholder="السيريال..."
+                                        className="w-28 text-[10px] font-mono px-1.5 py-0.5 border border-gray-200 rounded text-right focus:outline-none focus:ring-1 focus:ring-primary"
+                                        autoFocus
+                                      />
+                                      <button
+                                        type="button"
+                                        title="توليد تلقائي"
+                                        onClick={() => {
+                                          const catCode = (p.category || 'MAT').substring(0, 3).toUpperCase();
+                                          setTempSerialValue(`MRB-${catCode}-${Math.random().toString(36).substring(2, 7).toUpperCase()}`);
+                                        }}
+                                        className="text-[10px] bg-gray-100 hover:bg-gray-200 text-charcoal p-1 rounded font-bold cursor-pointer"
+                                      >
+                                        🔄
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleSaveSingleProductSerial(p.id, tempSerialValue)}
+                                        className="text-[10px] bg-emerald-600 hover:bg-emerald-700 text-white px-2 py-0.5 rounded font-bold cursor-pointer"
+                                      >
+                                        حفظ
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setEditingSerialProductId(null)}
+                                        className="text-[10px] bg-gray-200 hover:bg-gray-300 text-charcoal px-1.5 py-0.5 rounded font-bold cursor-pointer"
+                                      >
+                                        ✕
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setEditingSerialProductId(p.id);
+                                          setTempSerialValue(p.serialNumber || '');
+                                        }}
+                                        className="text-[9px] text-primary hover:underline font-bold flex items-center gap-0.5 cursor-pointer bg-primary/5 hover:bg-primary/10 px-1.5 py-0.5 rounded"
+                                        title="تغيير أو تخصيص السيريال"
+                                      >
+                                        ✏️ <span>تعديل السيريال</span>
+                                      </button>
+                                      {p.serialNumber ? (
+                                        <span className="text-[9px] font-mono text-gray-600 bg-gray-100 px-1.5 py-0.5 rounded border border-gray-200 dir-ltr">
+                                          {p.serialNumber}
+                                        </span>
+                                      ) : (
+                                        <span className="text-[9px] font-bold text-red-600 bg-red-50 px-1.5 py-0.5 rounded border border-red-200">
+                                          بدون سيريال
+                                        </span>
+                                      )}
+                                    </>
+                                  )}
+                                  <span className="text-[9px] text-muted-gray">
+                                    {(p.sizes || []).length > 0 ? `(${p.sizes?.length} مقاسات)` : 'مقاس موحد'}
+                                  </span>
+                                </div>
+                              </div>
+                              <img 
+                                src={p.imageUrl} 
+                                alt={p.name} 
+                                className="w-10 h-10 rounded-lg object-cover bg-gray-50 shrink-0" 
+                                referrerPolicy="no-referrer"
+                              />
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+
+                {/* Left Column: Live Print Sheet Preview (7 cols) */}
+                <div className="lg:col-span-7 bg-white p-4 rounded-2xl border border-gray-200 space-y-4">
+                  <div className="border-b pb-2">
+                    <h4 className="font-extrabold text-xs sm:text-sm text-charcoal">👀 معاينة حية للملصقات قبل الطباعة</h4>
+                    <p className="text-[10px] text-muted-gray mt-0.5">توضح هذه اللوحة كيف ستظهر الملصقات المطبوعة. يمكنك الضغط على "بدء طباعة الملصقات" بالأعلى لإرسالها للطابعة فوراً.</p>
+                  </div>
+
+                  {labelsToPrint.length === 0 ? (
+                    <div className="text-center py-16 text-muted-gray border-2 border-dashed border-gray-100 rounded-2xl space-y-2">
+                      <QrCode className="w-12 h-12 text-gray-300 mx-auto" />
+                      <p className="text-xs">الرجاء اختيار منتج واحد على الأقل من القائمة اليمنى لرؤية معاينة ملصقاته هنا.</p>
+                    </div>
+                  ) : (
+                    <div className="bg-gray-100 p-4 rounded-2xl border border-gray-200 max-h-[500px] overflow-y-auto space-y-4">
+                      {/* Live Preview Sticker Grid */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        {labelsToPrint.map((lbl, idx) => (
+                          <div 
+                            key={idx} 
+                            className="bg-white border-2 border-dashed border-gray-300 hover:border-emerald-500 rounded-xl p-3 shadow-sm flex flex-col justify-between min-h-[160px] h-auto text-right relative overflow-hidden transition-all group"
+                          >
+                            {/* Delete single button */}
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSelectedProductIds(prev => prev.filter(id => id !== lbl.id));
+                              }}
+                              className="absolute top-1 left-1 w-5 h-5 bg-red-50 hover:bg-red-100 text-red-500 rounded-full flex items-center justify-center text-[10px] opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer shadow-sm"
+                              title="استبعاد من هذه الطباعة"
+                            >
+                              ✕
+                            </button>
+
+                            {/* Tag Top Brand */}
+                            <div className="flex justify-between items-start border-b border-gray-100 pb-1.5 mb-1.5">
+                              <div>
+                                <h5 className="font-black text-emerald-800" style={{ fontSize: `${10 * labelTextSizeMultiplier}px` }}>موربيدو | Morbido</h5>
+                                <p className="text-muted-gray" style={{ fontSize: `${8 * labelTextSizeMultiplier}px` }}>للمراتب والمفروشات الفاخرة</p>
+                              </div>
+                              <span className="font-mono font-bold bg-emerald-50 text-emerald-700 px-1.5 py-0.5 rounded uppercase" style={{ fontSize: `${8 * labelTextSizeMultiplier}px` }}>
+                                {lbl.serialNumber}
+                              </span>
+                            </div>
+
+                            {/* Body layout */}
+                            <div className="flex justify-between items-center gap-2 flex-1">
+                              {/* Left QR Code image */}
+                              <div className="shrink-0 flex flex-col items-center">
+                                {lbl.qrUrl ? (
+                                  <img 
+                                    src={lbl.qrUrl} 
+                                    alt="Product QR" 
+                                    className="border border-gray-100 rounded p-0.5 object-contain" 
+                                    style={{ width: `${64 * labelQrSizeMultiplier}px`, height: `${64 * labelQrSizeMultiplier}px` }}
+                                    referrerPolicy="no-referrer"
+                                  />
+                                ) : (
+                                  <div className="bg-gray-50 border border-gray-100 rounded flex items-center justify-center" style={{ width: `${64 * labelQrSizeMultiplier}px`, height: `${64 * labelQrSizeMultiplier}px` }}>
+                                    <RefreshCw className="w-4 h-4 text-emerald-600 animate-spin" />
+                                  </div>
+                                )}
+                                <span className="text-muted-gray mt-0.5 font-sans" style={{ fontSize: `${7 * labelTextSizeMultiplier}px` }}>امسح للمعاينة</span>
+                              </div>
+
+                              {/* Right details */}
+                              <div className="flex-1 space-y-1 pr-1">
+                                <h4 className="font-black text-charcoal line-clamp-2" style={{ fontSize: `${11 * labelTextSizeMultiplier}px` }}>{lbl.name}</h4>
+                                <p className="text-gray-700 font-bold" style={{ fontSize: `${9 * labelTextSizeMultiplier}px` }}>
+                                  {lbl.sizeName ? `المقاس: ${lbl.sizeName}` : 'مقاس موحد / قياسي'}
+                                </p>
+                                <p className="text-muted-gray line-clamp-1" style={{ fontSize: `${8 * labelTextSizeMultiplier}px` }}>{lbl.warranty}</p>
+                              </div>
+                            </div>
+
+                            {/* Tag Footer */}
+                            <div className="flex justify-between items-center border-t border-gray-100 pt-1.5 mt-2">
+                              <span className="text-emerald-600 font-black" style={{ fontSize: `${8 * labelTextSizeMultiplier}px` }}>ضمان حقيقي ١٠ سنوات</span>
+                              <div className="text-left flex items-baseline gap-0.5">
+                                <span className="font-black text-emerald-700" style={{ fontSize: `${12 * labelTextSizeMultiplier}px` }}>{lbl.price.toLocaleString('ar-EG')}</span>
+                                <span className="text-gray-700" style={{ fontSize: `${8 * labelTextSizeMultiplier}px` }}>ج.م</span>
+                              </div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+              </div>
+
+              {/* FULL SCALE PRINT GRID ISOLATOR - ONLY SHOWN IN BROWSER PRINT PREVIEW */}
+              {typeof document !== 'undefined' && createPortal(
+                <div id="morbido-print-portal" className="fixed inset-0 bg-white z-[99999999] p-8 text-black overflow-visible dir-rtl text-right">
+                  <style dangerouslySetInnerHTML={{ __html: `
+                    @media print {
+                      /* Hide EVERYTHING on the page except our print portal */
+                      body > :not(#morbido-print-portal) {
+                        display: none !important;
+                      }
+                      /* Show ONLY this printable layout */
+                      #morbido-print-portal {
+                        display: block !important;
+                        position: absolute !important;
+                        left: 0 !important;
+                        top: 0 !important;
+                        width: 100% !important;
+                        height: auto !important;
+                        background-color: #ffffff !important;
+                        color: #000000 !important;
+                        padding: 0 !important;
+                        margin: 0 !important;
+                      }
+                      html, body {
+                        background-color: #ffffff !important;
+                        color: #000000 !important;
+                        margin: 0 !important;
+                        padding: 0 !important;
+                        height: auto !important;
+                        font-family: system-ui, -apple-system, sans-serif !important;
+                      }
+                      @page {
+                        size: A4 portrait;
+                        margin: 1.5cm;
+                      }
+                      .break-before-page {
+                        page-break-before: always !important;
+                        break-before: page !important;
+                      }
+                      .break-inside-avoid {
+                        page-break-inside: avoid !important;
+                        break-inside: avoid !important;
+                      }
+                    }
+                  `}} />
+                  
+                  <div className="w-full">
+                    {/* Decorative header print */}
+                    <div className="text-center border-b-2 border-gray-800 pb-3 mb-6">
+                      <h2 className="text-xl font-black tracking-widest text-gray-900">ملصقات بضاعة معرض موربيدو الفاخرة</h2>
+                      <p className="text-xs text-gray-600 mt-1">توليد تلقائي - تاريخ الطباعة: {new Date().toLocaleDateString('ar-EG', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}</p>
+                    </div>
+
+                    {/* Grouped High Quality Labels */}
+                    <div className="space-y-6">
+                      {groupedLabelsToPrint.map((group, groupIdx) => (
+                        <div 
+                          key={group.productId} 
+                          className={`w-full ${labelSeparateProducts && groupIdx > 0 ? 'break-before-page pt-4' : ''}`}
+                        >
+                          {/* separation header between products in print view */}
+                          <div className="border-b-2 border-gray-400 pb-1.5 mb-4 text-right flex justify-between items-center print:border-black">
+                            <span className="text-xs font-black text-gray-900 bg-gray-150 px-2.5 py-1 rounded border border-gray-300 font-sans">
+                              📦 الصنف {groupIdx + 1} من {groupedLabelsToPrint.length}: {group.productName}
+                            </span>
+                            <span className="text-[10px] font-bold text-gray-600 font-sans">
+                              الكمية المطبوعة: {group.labels.length} ملصق
+                            </span>
+                          </div>
+
+                          {/* High Quality Labels Container */}
+                          {labelSingleBarcodePerPage ? (
+                            <div className="space-y-0">
+                              {group.labels.map((lbl, idx) => (
+                                <div 
+                                  key={idx} 
+                                  className="w-full min-h-[92vh] border-4 border-gray-900 p-8 rounded-3xl bg-white text-black flex flex-col justify-between items-center text-center my-4 print:my-0 shadow-none relative overflow-hidden break-before-page break-inside-avoid"
+                                >
+                                  {/* Top Header */}
+                                  <div className="w-full border-b-4 border-gray-900 pb-4 mb-4 flex justify-between items-center">
+                                    <div className="text-right">
+                                      <h3 className="font-black text-2xl text-gray-900" style={{ fontSize: `${22 * labelTextSizeMultiplier}px` }}>
+                                        موربيدو | MORBIDO
+                                      </h3>
+                                      <p className="text-gray-700 font-bold" style={{ fontSize: `${13 * labelTextSizeMultiplier}px` }}>
+                                        شركة المراتب والمفروشات الفاخرة
+                                      </p>
+                                    </div>
+                                    <div className="text-left bg-gray-100 border-2 border-gray-900 px-4 py-2 rounded-xl">
+                                      <p className="font-mono font-black text-gray-900" style={{ fontSize: `${14 * labelTextSizeMultiplier}px` }}>
+                                        S/N: {lbl.serialNumber}
+                                      </p>
+                                      <p className="text-emerald-800 font-extrabold text-xs">ضمان معتمد 10 سنوات</p>
+                                    </div>
+                                  </div>
+
+                                  {/* Product Title & Size */}
+                                  <div className="my-2 space-y-3 w-full">
+                                    <h2 className="font-black text-gray-900 leading-tight" style={{ fontSize: `${28 * labelTextSizeMultiplier}px` }}>
+                                      {lbl.name}
+                                    </h2>
+                                    <div className="inline-block bg-gray-100 border-2 border-gray-800 text-gray-900 font-black px-6 py-2 rounded-2xl" style={{ fontSize: `${20 * labelTextSizeMultiplier}px` }}>
+                                      {lbl.sizeName ? `المقاس: ${lbl.sizeName}` : 'مقاس قياسي / موحد'}
+                                    </div>
+                                  </div>
+
+                                  {/* Crisp QR Code (High Res) */}
+                                  <div className="my-4 flex flex-col items-center justify-center border-4 border-gray-900 p-4 rounded-3xl bg-white shadow-sm">
+                                    {lbl.qrUrl ? (
+                                      <img 
+                                        src={lbl.qrUrl} 
+                                        alt="High Res QR Code" 
+                                        className="object-contain rounded-xl"
+                                        style={{ width: `${230 * labelQrSizeMultiplier}px`, height: `${230 * labelQrSizeMultiplier}px`, imageRendering: 'crisp-edges' }}
+                                        referrerPolicy="no-referrer"
+                                      />
+                                    ) : (
+                                      <div className="bg-gray-100 rounded-xl flex items-center justify-center text-gray-500 font-bold" style={{ width: `${230 * labelQrSizeMultiplier}px`, height: `${230 * labelQrSizeMultiplier}px` }}>
+                                        جاري توليد الكود عالي الدقة...
+                                      </div>
+                                    )}
+                                    <p className="text-xs font-mono font-black text-gray-800 mt-2">امسح الكود بالكاميرا لتأكيد الفحص والضمان الرسمي</p>
+                                  </div>
+
+                                  {/* 1D Barcode Line Vector Simulation for traditional lasers */}
+                                  <div className="w-full max-w-md my-2 px-4 py-3 bg-gray-50 border-2 border-gray-400 rounded-2xl flex flex-col items-center justify-center">
+                                    <div className="flex items-center justify-center gap-1 h-12 w-full overflow-hidden opacity-90">
+                                      {[2,4,1,3,5,2,1,4,2,3,1,5,2,3,1,4,3,2,5,1,3,2,4,1,3,2,5,1,2,4,3,1,5,2,3,1,4,2].map((w, i) => (
+                                        <div key={i} className="bg-black h-full" style={{ width: `${w * 2}px` }} />
+                                      ))}
+                                    </div>
+                                    <span className="font-mono text-sm font-black text-gray-900 tracking-widest mt-1">
+                                      * {lbl.serialNumber} *
+                                    </span>
+                                  </div>
+
+                                  {/* Price & Footer */}
+                                  <div className="w-full border-t-4 border-gray-900 pt-4 mt-4 flex justify-between items-center">
+                                    <div className="text-right">
+                                      <p className="text-gray-700 font-extrabold text-sm">{lbl.warranty}</p>
+                                      <p className="text-gray-500 text-xs font-bold">صنع في مصر | جميع الحقوق محفوظة لموربيدو</p>
+                                    </div>
+                                    <div className="text-left bg-gray-900 text-white px-6 py-2.5 rounded-2xl flex items-baseline gap-1 shadow-md">
+                                      <span className="font-black text-3xl" style={{ fontSize: `${28 * labelTextSizeMultiplier}px` }}>
+                                        {lbl.price.toLocaleString('ar-EG')}
+                                      </span>
+                                      <span className="text-sm font-bold text-emerald-400">ج.م</span>
+                                    </div>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          ) : (
+                            <div className="grid grid-cols-2 gap-4">
+                              {group.labels.map((lbl, idx) => (
+                                <div 
+                                  key={idx} 
+                                  className="border-2 border-dashed border-gray-400 p-4 rounded-xl bg-white text-black flex flex-col justify-between min-h-[170px] h-auto w-full relative overflow-hidden break-inside-avoid shadow-none"
+                                >
+                                  {/* Header */}
+                                  <div className="flex justify-between items-start border-b border-gray-300 pb-2 mb-2">
+                                    <div>
+                                      <h4 className="font-black text-gray-900" style={{ fontSize: `${12 * labelTextSizeMultiplier}px` }}>موربيدو | Morbido</h4>
+                                      <p className="text-gray-500" style={{ fontSize: `${8 * labelTextSizeMultiplier}px` }}>للمراتب والمفروشات الفاخرة</p>
+                                    </div>
+                                    <span className="font-mono font-bold bg-gray-100 text-gray-800 px-2 py-0.5 rounded uppercase border border-gray-200" style={{ fontSize: `${9 * labelTextSizeMultiplier}px` }}>
+                                      S/N: {lbl.serialNumber}
+                                    </span>
+                                  </div>
+
+                                  {/* Middle Content */}
+                                  <div className="flex justify-between items-center gap-3 my-2 flex-1">
+                                    {/* QR */}
+                                    <div className="shrink-0">
+                                      {lbl.qrUrl ? (
+                                        <img 
+                                          src={lbl.qrUrl} 
+                                          alt="QR Code" 
+                                          className="border border-gray-200 rounded p-1 object-contain" 
+                                          style={{ width: `${72 * labelQrSizeMultiplier}px`, height: `${72 * labelQrSizeMultiplier}px`, imageRendering: 'crisp-edges' }}
+                                          referrerPolicy="no-referrer"
+                                        />
+                                      ) : (
+                                        <div className="bg-gray-100 rounded flex items-center justify-center text-gray-400 border border-gray-200" style={{ width: `${72 * labelQrSizeMultiplier}px`, height: `${72 * labelQrSizeMultiplier}px`, fontSize: `${8 * labelTextSizeMultiplier}px` }}>
+                                          جاري التوليد...
+                                        </div>
+                                      )}
+                                    </div>
+
+                                    {/* Details */}
+                                    <div className="flex-1 space-y-1.5 pr-2">
+                                      <h5 className="font-black text-gray-900 leading-snug" style={{ fontSize: `${12 * labelTextSizeMultiplier}px` }}>{lbl.name}</h5>
+                                      <p className="text-gray-800 font-extrabold" style={{ fontSize: `${10 * labelTextSizeMultiplier}px` }}>
+                                        {lbl.sizeName ? `المقاس: ${lbl.sizeName}` : 'مقاس موحد / قياسي'}
+                                      </p>
+                                      <p className="text-gray-500 font-bold" style={{ fontSize: `${8 * labelTextSizeMultiplier}px` }}>{lbl.warranty}</p>
+                                    </div>
+                                  </div>
+
+                                  {/* Bottom Tag Footer */}
+                                  <div className="flex justify-between items-center border-t border-gray-300 pt-2 mt-2">
+                                    <span className="text-gray-600 font-bold" style={{ fontSize: `${8 * labelTextSizeMultiplier}px` }}>صنع في مصر بكل فخر للضمان والراحة</span>
+                                    <div className="text-left flex items-baseline gap-0.5">
+                                      <span className="font-black text-black" style={{ fontSize: `${14 * labelTextSizeMultiplier}px` }}>{lbl.price.toLocaleString('ar-EG')}</span>
+                                      <span className="text-gray-800 font-bold" style={{ fontSize: `${8 * labelTextSizeMultiplier}px` }}>ج.م</span>
+                                    </div>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+
+                          {/* Cut line divider for printing separation if not breaking page */}
+                          {labelShowCutLines && (!labelSeparateProducts || groupIdx < groupedLabelsToPrint.length - 1) && (
+                            <div className="w-full my-6 text-center relative flex items-center justify-center break-inside-avoid">
+                              <div className="absolute inset-0 flex items-center" aria-hidden="true">
+                                <div className="w-full border-t-2 border-dashed border-gray-400 print:border-black"></div>
+                              </div>
+                              <span className="relative px-3 bg-white text-[10px] font-black text-gray-700 print:text-black uppercase tracking-wider font-sans">
+                                ✂️ خط قص وفصل ملصقات المنتج التالي
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+
+                    <p className="text-center text-[10px] text-gray-400 mt-8 border-t pt-3 border-gray-200">شركة موربيدو للمراتب والمفروشات - نظام إدارة ومراقبة المخازن والمبيعات المطور</p>
+                  </div>
+                </div>,
+                document.body
+              )}
+
+            </div>
+          )}
+
+          {/* TAB 1: ORDERS */}
+          {activeTab === 'orders' && (
+            <div className="space-y-4">
+              <div className="flex flex-col sm:flex-row justify-between items-center gap-3">
+                <button
+                  onClick={fetchOrders}
+                  disabled={loadingOrders}
+                  className="flex items-center gap-1.5 px-4 py-2 border border-gray-200 rounded-xl text-xs font-bold text-charcoal hover:bg-gray-50 active:scale-95 disabled:opacity-50 transition-all cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loadingOrders ? 'animate-spin' : ''}`} />
+                  تحديث الطلبات
+                </button>
+
+                <div className="relative w-full sm:max-w-xs">
+                  <Search className="absolute right-3 top-2.5 w-4.5 h-4.5 text-gray-400" />
+                  <input
+                    type="text"
+                    value={orderSearch}
+                    onChange={(e) => setOrderSearch(e.target.value)}
+                    placeholder="ابحث برقم الطلب، اسم العميل، الموبايل..."
+                    className="w-full bg-gray-50 border border-gray-200 rounded-xl pr-9 pl-3 py-2 text-xs focus:outline-none focus:ring-1 focus:ring-primary focus:bg-white text-right"
+                  />
+                </div>
+              </div>
+
+              {loadingOrders ? (
+                <div className="text-center py-12 text-muted-gray text-xs sm:text-sm">
+                  <RefreshCw className="w-8 h-8 animate-spin mx-auto text-primary mb-3" />
+                  جاري تحميل الطلبات والمبيعات الحالية...
+                </div>
+              ) : filteredOrders.length === 0 ? (
+                <div className="text-center py-12 text-muted-gray border border-dashed border-gray-200 rounded-2xl bg-gray-50/50">
+                  <ShoppingBag className="w-10 h-10 text-gray-300 mx-auto mb-2" />
+                  <p className="text-sm font-bold">لا يوجد أي طلبات واردة مطابقة للبحث حالياً.</p>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {filteredOrders.map((o) => (
+                    <div 
+                      key={o.id}
+                      className="border border-gray-200 rounded-xl p-4 bg-white shadow-sm hover:border-primary/30 transition-all text-xs sm:text-sm space-y-3"
+                    >
+                      <div className="flex justify-between items-start flex-wrap gap-2 pb-2 border-b border-gray-100">
+                        <div>
+                          <span className="bg-gray-100 text-charcoal px-2.5 py-1 rounded-lg font-black font-mono">
+                            {o.id}
+                          </span>
+                          <span className="mr-2 text-[11px] text-muted-gray">
+                            {o.createdAt || 'تاريخ غير معروف'}
+                          </span>
+                        </div>
+                        <div className="flex gap-1.5 items-center">
+                          <span className={`px-2 py-0.5 rounded text-[11px] font-bold ${
+                            o.paymentMethod === 'fawaiterk' ? 'bg-teal-50 text-teal-700 border border-teal-200' : 'bg-blue-50 text-blue-700 border border-blue-200'
+                          }`}>
+                            {o.paymentMethod === 'fawaiterk' ? '💳 فواتيرك' : '💵 كاش عند الاستلام'}
+                          </span>
+                          <span className={`px-2 py-0.5 rounded text-[11px] font-bold ${
+                            o.paymentStatus === 'paid' ? 'bg-green-100 text-green-800' : 'bg-amber-100 text-amber-800'
+                          }`}>
+                            {o.paymentStatus === 'paid' ? 'تم الدفع' : 'بانتظار الدفع'}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                        <div>
+                          <p className="text-muted-gray text-[11px]">بيانات العميل:</p>
+                          <p className="font-extrabold text-charcoal mt-0.5">{o.customerName}</p>
+                          <p className="text-[#004D95] font-bold font-mono mt-0.5">{o.phone}</p>
+                        </div>
+                        <div>
+                          <p className="text-muted-gray text-[11px]">عنوان التوصيل:</p>
+                          <p className="font-bold text-charcoal mt-0.5">{o.city}</p>
+                          <p className="text-muted-gray text-xs mt-0.5">{o.address}</p>
+                        </div>
+                        <div className="text-left">
+                          <p className="text-muted-gray text-[11px] text-right md:text-left">المبلغ الإجمالي:</p>
+                          <p className="text-lg font-black text-primary mt-0.5">{o.total.toLocaleString('ar-EG')} جنيه</p>
+                        </div>
+                      </div>
+
+                      {/* Item descriptions with quantities and chosen sizes */}
+                      <div className="bg-gray-50/70 p-2.5 rounded-lg border border-gray-100 space-y-1.5">
+                        <p className="font-black text-charcoal text-[11px] mb-1">تفاصيل المشتريات:</p>
+                        {o.items && o.items.map((item: any, idx: number) => (
+                          <div key={idx} className="flex justify-between items-center text-xs">
+                            <span className="text-primary font-bold">
+                              {(item.product?.price * item.quantity).toLocaleString('ar-EG')} جنيه
+                            </span>
+                            <span className="text-charcoal font-medium">
+                              • {item.product?.name}
+                              {item.selectedSize && (
+                                <span className="bg-[#004D95]/10 text-[#004D95] px-1.5 py-0.5 rounded font-black text-[10px] mr-1">
+                                  مقاس: {item.selectedSize}
+                                </span>
+                              )}
+                              <span className="text-muted-gray mr-1">({item.quantity}×)</span>
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+
+                      {/* Order Status Control Footer */}
+                      <div className="pt-2 border-t border-gray-100 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-extrabold text-charcoal">حالة الطلب:</span>
+                          <select
+                            value={o.status || 'pending'}
+                            onChange={(e) => {
+                              const newStatus = e.target.value;
+                              setOrders(prev => prev.map(item => item.id === o.id ? { ...item, status: newStatus } : item));
+                              triggerToast(`تم تحديث حالة الطلب #${o.id} إلى: ${
+                                newStatus === 'pending' ? 'تم إرسال الطلب' :
+                                newStatus === 'reviewing' ? 'قيد المراجعة' :
+                                newStatus === 'delivering' ? 'قيد التوصيل' :
+                                newStatus === 'delivered' ? 'تم التسليم' : 'إلغاء الطلب'
+                              }`);
+                            }}
+                            className={`text-xs font-bold px-3 py-1.5 rounded-xl border focus:outline-none cursor-pointer ${
+                              (o.status || 'pending') === 'delivered' ? 'bg-emerald-50 text-emerald-800 border-emerald-300' :
+                              (o.status || 'pending') === 'delivering' ? 'bg-sky-50 text-sky-800 border-sky-300' :
+                              (o.status || 'pending') === 'reviewing' ? 'bg-amber-50 text-amber-900 border-amber-300' :
+                              (o.status || 'pending') === 'cancelled' ? 'bg-red-50 text-red-800 border-red-300' :
+                              'bg-purple-50 text-purple-900 border-purple-200'
+                            }`}
+                          >
+                            <option value="pending">⏳ تم التسليم / المعالجة (جديد)</option>
+                            <option value="reviewing">🔍 قيد المراجعة والتأكيد</option>
+                            <option value="delivering">🚚 قيد التوصيل والشحن</option>
+                            <option value="delivered">✅ تم التسليم بنجاح</option>
+                            <option value="cancelled">❌ إلغاء الطلب</option>
+                          </select>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <a
+                            href={`https://wa.me/20${o.phone?.replace(/^0/, '')}?text=${encodeURIComponent(
+                              `مرحباً أ. ${o.customerName}\nنحيطكم علماً بأن طلبكم رقم #${o.id} من شركة موربيدو للمراتب أصبحت حالته الآن: ${
+                                (o.status || 'pending') === 'delivered' ? 'تم التسليم بنجاح ✅' :
+                                (o.status || 'pending') === 'delivering' ? 'جاري الشحن والتوصيل إليكم 🚚' :
+                                (o.status || 'pending') === 'reviewing' ? 'قيد التجهيز والمراجعة 🔍' : 'مستلم وجاري المتابعة'
+                              }`
+                            )}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 transition-all cursor-pointer"
+                          >
+                            <span>مراسلة العميل واتساب 💬</span>
+                          </a>
+                        </div>
+                      </div>
+
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB 1.5: DIGITAL WARRANTIES (سجل الضمان الرقمي المفعّل) */}
+          {activeTab === 'invoices' && (
+            <div className="space-y-6 text-right animate-in fade-in duration-300">
+              {/* Header & Stats summary */}
+              <div className="bg-gradient-to-r from-emerald-800 via-emerald-900 to-slate-900 rounded-2xl p-5 text-white shadow-lg relative overflow-hidden">
+                <div className="absolute left-4 top-1/2 -translate-y-1/2 opacity-10 pointer-events-none">
+                  <ShieldCheck className="w-40 h-40" />
+                </div>
+                <div className="relative z-10 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+                  <div>
+                    <div className="flex items-center gap-2 mb-1">
+                      <ShieldCheck className="w-6 h-6 text-emerald-400" />
+                      <h3 className="text-xl font-black">سجل شهادات الضمان الرقمي المعتمدة</h3>
+                    </div>
+                    <p className="text-xs text-white/80 max-w-xl">
+                      تتبع ومراجعة شهادات الضمان الرقمي الـ ١٠ سنوات المفعّلة إلكترونياً للعملاء، وتنزيل الشهادات PDF وإرسالها عبر واتساب.
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="bg-white/15 px-3.5 py-2 rounded-xl text-xs font-black border border-white/10 text-emerald-300">
+                      كفالة معتمدة: ١٠ سنوات ضد الهبوط والعيوب
+                    </div>
+                  </div>
+                </div>
+
+                {/* KPI Metrics inside Banner */}
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 mt-4 pt-4 border-t border-white/10 text-right">
+                  <div className="bg-white/10 backdrop-blur-md p-3 rounded-xl border border-white/10">
+                    <span className="text-[10px] text-white/70 block">إجمالي الضمانات المفعّلة:</span>
+                    <span className="text-lg font-black font-mono text-emerald-300">{warranties.length} شهادة</span>
+                  </div>
+                  <div className="bg-white/10 backdrop-blur-md p-3 rounded-xl border border-white/10">
+                    <span className="text-[10px] text-white/70 block">مدة الضمان الرسمية:</span>
+                    <span className="text-lg font-black text-amber-300">١٠ سنوات كاملة</span>
+                  </div>
+                  <div className="bg-white/10 backdrop-blur-md p-3 rounded-xl border border-white/10">
+                    <span className="text-[10px] text-white/70 block">نطاق التغطية:</span>
+                    <span className="text-lg font-black text-teal-300">100% شاسيه وسوست</span>
+                  </div>
+                </div>
+              </div>
+
+              {(() => {
+                const query = invoiceSearch.trim().toLowerCase();
+                const filteredWarranties = warranties.filter(w => {
+                  if (!query) return true;
+                  return (
+                    (w.customerName || '').toLowerCase().includes(query) ||
+                    (w.phone || '').includes(query) ||
+                    (w.invoiceNumber || '').toLowerCase().includes(query) ||
+                    (w.productName || '').toLowerCase().includes(query) ||
+                    (w.serialNumber || '').toLowerCase().includes(query) ||
+                    (w.id || '').toLowerCase().includes(query)
+                  );
+                });
+
+                if (filteredWarranties.length === 0) {
+                  return (
+                    <div className="bg-gray-50 border border-gray-200 rounded-2xl p-12 text-center text-muted-gray space-y-3">
+                      <ShieldCheck className="w-12 h-12 mx-auto text-gray-300" />
+                      <h4 className="font-extrabold text-charcoal text-base">لا توجد شهادات ضمان مفعّلة حالياً</h4>
+                      <p className="text-xs max-w-md mx-auto">
+                        تظهر هنا جميع شهادات الضمان الرقمي التي قام عملاء الموقع بتفعيلها إلكترونياً لمراتبهم.
+                      </p>
+                    </div>
+                  );
+                }
+
+                return (
+                  <div className="space-y-4">
+                    {/* Search box for warranties */}
+                    <div className="relative w-full md:w-96">
+                      <Search className="w-4 h-4 text-gray-400 absolute right-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        placeholder="ابحث باسم العميل، الموبايل، رقم الفاتورة، أو السيريال..."
+                        value={invoiceSearch}
+                        onChange={(e) => setInvoiceSearch(e.target.value)}
+                        className="w-full bg-white border border-gray-300 rounded-xl pr-9 pl-3 py-2 text-xs font-bold focus:ring-2 focus:ring-emerald-600 focus:outline-none"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      {filteredWarranties.map((w) => {
+                        const matchingOrder = orders.find(o => String(o.id) === String(w.invoiceNumber) || `INV-${o.id}` === String(w.invoiceNumber));
+
+                        return (
+                          <div key={w.id} className="bg-white border border-emerald-200 rounded-2xl p-5 shadow-sm hover:shadow-md transition-all space-y-3 relative overflow-hidden">
+                            <div className="flex justify-between items-start border-b border-gray-100 pb-3">
+                              <div>
+                                <span className="text-[10px] font-extrabold text-emerald-800 bg-emerald-100 border border-emerald-300 px-2.5 py-1 rounded-full">
+                                  ✅ ضمان فعّال ومعتمد (١٠ سنوات للمراتب)
+                                </span>
+                                <h4 className="font-extrabold text-sm text-charcoal mt-2">{w.customerName}</h4>
+                                <p className="text-xs font-mono text-gray-600">{w.phone}</p>
+                              </div>
+                              <div className="text-left">
+                                <span className="text-[10px] text-gray-500 block">كود التفعيل:</span>
+                                <span className="text-xs font-mono font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded border border-amber-200">{w.id}</span>
+                              </div>
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-2 text-xs bg-gray-50 p-3 rounded-xl border border-gray-100">
+                              <div>
+                                <span className="text-[10px] text-gray-500 block">المنتج المضمون:</span>
+                                <span className="font-bold text-charcoal">{w.productName || w.productType}</span>
+                              </div>
+                              <div>
+                                <span className="text-[10px] text-gray-500 block">الرقم التسلسلي (S/N):</span>
+                                <span className="font-bold font-mono text-primary">{w.serialNumber || 'غير محدد'}</span>
+                              </div>
+                              <div>
+                                <span className="text-[10px] text-gray-500 block">رقم الفاتورة الأصلي:</span>
+                                <span className="font-bold font-mono text-emerald-800">INV-{w.invoiceNumber}</span>
+                              </div>
+                              <div>
+                                <span className="text-[10px] text-gray-500 block">تاريخ الشراء / التفعيل:</span>
+                                <span className="font-bold text-gray-700">{w.purchaseDate || w.createdAt}</span>
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-gray-100">
+                              <a
+                                href={`https://wa.me/20${w.phone?.replace(/^0/, '')}?text=${encodeURIComponent(
+                                  `أهلاً بك أ. ${w.customerName}\nشهادة ضمان مرتبتك الرقمية المعتمدة (١٠ سنوات) متوفرة ومسجلة بحسابك بنجاح.\nكود الضمان: ${w.id}\nرقم الفاتورة: INV-${w.invoiceNumber}\nشركة موربيدو للمراتب الطبية والمفروشات تتمنى لك نوماً هانئاً!`
+                                )}`}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 transition-all cursor-pointer"
+                              >
+                                <Phone className="w-3.5 h-3.5" />
+                                <span>إرسال الشهادة واتساب</span>
+                              </a>
+
+                              <div className="flex items-center gap-2">
+                                {matchingOrder && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setSelectedInvoiceModalOrder(matchingOrder)}
+                                    className="bg-[#004D95] hover:bg-[#00386c] text-white px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 transition-all cursor-pointer"
+                                  >
+                                    <Receipt className="w-3.5 h-3.5" />
+                                    <span>الفاتورة الأصلية</span>
+                                  </button>
+                                )}
+
+                                <button
+                                  type="button"
+                                  onClick={() => handleDownloadCertificate(w)}
+                                  className="bg-amber-600 hover:bg-amber-700 text-white px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 transition-all cursor-pointer shadow-sm"
+                                >
+                                  <Printer className="w-3.5 h-3.5" />
+                                  <span>تحميل شهادة PDF</span>
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+          )}
+
+          {/* TAB 2: PRODUCTS */}
+          {activeTab === 'products' && (
+            <div className="space-y-6 animate-in fade-in duration-300">
+              
+              {/* Cache and Performance Management Card */}
+              {cacheMetadata && (
+                <div className="bg-gray-50 rounded-2xl border border-gray-200 p-4 text-right flex flex-col md:flex-row items-center justify-between gap-4">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-xl bg-[#49B2A4]/10 text-[#49B2A4] flex items-center justify-center shrink-0">
+                      <RefreshCw className="w-5 h-5 animate-pulse" />
+                    </div>
+                    <div>
+                      <h4 className="font-extrabold text-xs sm:text-sm text-charcoal">🚀 الذاكرة المؤقتة الذكية لمنتجات المتجر (Product Cache)</h4>
+                      <p className="text-[11px] text-muted-gray mt-0.5">
+                        تم تفعيل التخزين المؤقت المحلي بنجاح لجعل تحميل المنتجات فائقة السرعة ({cacheMetadata.source === 'cache' ? 'محملة بالكامل من الكاش ⚡' : 'تم التحقق والدمج حديثاً'}).
+                      </p>
+                    </div>
+                  </div>
+                  
+                  <div className="flex flex-wrap items-center gap-3 justify-end w-full md:w-auto">
+                    <div className="text-right text-[10px] bg-white border border-gray-100 rounded-lg p-2 flex gap-4">
+                      <div>
+                        <span className="text-muted-gray">إصدار الكاش:</span>
+                        <span className="font-mono font-bold text-primary block">{cacheMetadata.version}</span>
+                      </div>
+                      <div>
+                        <span className="text-muted-gray">سعة التخزين:</span>
+                        <span className="font-mono font-bold text-[#49B2A4] block">{cacheMetadata.sizeKb} KB</span>
+                      </div>
+                      <div>
+                        <span className="text-muted-gray">عدد المنتجات:</span>
+                        <span className="font-mono font-bold text-charcoal block">{cacheMetadata.productCount}</span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      {onForceResetCache && (
+                        <button
+                          onClick={onForceResetCache}
+                          className="bg-white hover:bg-gray-100 text-red-600 border border-gray-200 px-3.5 py-2 rounded-xl text-[11px] font-bold transition-all active:scale-95 flex items-center gap-1.5 cursor-pointer"
+                          title="إعادة تهيئة الكاش لمزامنة الكود والبيانات وحذف التكرار"
+                        >
+                          <RefreshCw className="w-3.5 h-3.5" />
+                          <span>تفريغ ومزامنة الكاش</span>
+                        </button>
+                      )}
+
+                      <button
+                        onClick={() => {
+                          setClearDataPasscode('');
+                          setClearDataError('');
+                          setShowClearDataModal(true);
+                        }}
+                        className="bg-red-600 hover:bg-red-700 text-white px-3.5 py-2 rounded-xl text-[11px] font-bold transition-all active:scale-95 flex items-center gap-1.5 cursor-pointer shadow-sm"
+                        title="مسح بيانات المنتجات في الموقع وقفل الخيار بكلمة مرور 123456"
+                      >
+                        <Trash2 className="w-3.5 h-3.5 text-white" />
+                        <span>مسح بيانات الموقع</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {!isAddingNew && !editingProduct ? (
+                // Products List Wrapper
+                <div className="space-y-6">
+                  
+                  {/* Top Control Bar with Manual Add & Excel Import & Clear Site Data Buttons */}
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-gray-50 p-4 rounded-2xl border border-gray-200 text-right">
+                    <div className="flex flex-wrap gap-2.5">
+                      <button
+                        onClick={handleStartAdd}
+                        className="bg-primary hover:bg-primary-hover text-white px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold shadow-md shadow-primary/10 flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer"
+                      >
+                        <Plus className="w-4 h-4" />
+                        <span>إضافة منتج يدوياً</span>
+                      </button>
+                      
+                      <button
+                        onClick={() => {
+                          setShowExcelUploader(!showExcelUploader);
+                          if (!showExcelUploader) {
+                            setExcelPreviewList([]);
+                          }
+                        }}
+                        className={`px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold border transition-all active:scale-95 flex items-center gap-1.5 cursor-pointer ${
+                          showExcelUploader 
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-300' 
+                            : 'bg-white hover:bg-gray-50 text-charcoal border-gray-200 shadow-sm'
+                        }`}
+                      >
+                        <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
+                        <span>استيراد جماعي من إكسل (Excel)</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setClearDataPasscode('');
+                          setClearDataError('');
+                          setShowClearDataModal(true);
+                        }}
+                        className="bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all active:scale-95 flex items-center gap-1.5 cursor-pointer shadow-sm"
+                        title="حذف جميع منتجات الموقع بالكامل فقط"
+                      >
+                        <Trash2 className="w-4 h-4 text-red-600" />
+                        <span>🗑️ مسح بيانات الموقع</span>
+                      </button>
+                    </div>
+                    
+                    <h3 className="font-extrabold text-charcoal text-sm sm:text-base order-first sm:order-last">
+                      المنتجات الحالية بالمتجر ({products.length})
+                    </h3>
+                  </div>
+
+                  {/* Excel Upload and Preview Tool */}
+                  {showExcelUploader && (
+                    <div className="bg-emerald-50/40 rounded-2xl border border-emerald-200/60 p-5 space-y-5 animate-in fade-in slide-in-from-top-3 duration-300 text-right">
+                      
+                      {/* Section Title & Description */}
+                      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-emerald-100 pb-3">
+                        <div className="text-right">
+                          <h4 className="font-black text-emerald-900 text-sm sm:text-base flex items-center gap-1.5 justify-end">
+                            <FileSpreadsheet className="w-5 h-5 text-emerald-600" />
+                            <span>استيراد المنتجات دفعة واحدة عبر ملف Excel / CSV</span>
+                          </h4>
+                          <p className="text-xs text-emerald-800/80 mt-1">
+                            يمكنك رفع ملف إكسل يحتوي على تفاصيل المنتجات، الصور، الضمان والمقاسات بالأسعار لتحديث المتجر بلحظة واحدة!
+                          </p>
+                        </div>
+                        
+                        <button
+                          type="button"
+                          onClick={handleDownloadTemplate}
+                          className="bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-200 px-3.5 py-2 rounded-xl text-xs font-bold transition-all active:scale-95 flex items-center gap-1.5 shadow-sm shrink-0 cursor-pointer"
+                        >
+                          <RefreshCw className="w-3.5 h-3.5 text-emerald-600" />
+                          <span>تحميل نموذج ملف إكسل (.xlsx)</span>
+                        </button>
+                      </div>
+
+                      {/* Excel Category / Target Page Selector */}
+                      <div className="bg-white p-4 rounded-xl border border-emerald-200 space-y-2 text-right shadow-sm">
+                        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 border-b border-emerald-50 pb-2">
+                          <label className="text-xs sm:text-sm font-black text-emerald-950 flex items-center gap-1.5">
+                            <span>🎯 اختيار وتخصيص القسم / صفحة المراتب التي ينتمي لها هذا الملف:</span>
+                          </label>
+                          <span className="text-[10px] bg-emerald-100 text-emerald-800 font-bold px-2 py-0.5 rounded-full">
+                            {excelTargetCategory === 'auto' ? 'تلقائي حسب كولوم الإكسل' : 'قسم مخصص ثابت'}
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+                          <div>
+                            <select
+                              value={excelTargetCategory}
+                              onChange={(e) => {
+                                const newCat = e.target.value;
+                                setExcelTargetCategory(newCat);
+                                if (excelPreviewList.length > 0 && newCat !== 'auto') {
+                                  setExcelPreviewList(prev => prev.map(p => ({
+                                    ...p,
+                                    category: newCat as any
+                                  })));
+                                }
+                              }}
+                              className="w-full bg-emerald-50/60 border border-emerald-300 rounded-xl px-3.5 py-2 text-xs font-extrabold text-emerald-950 focus:ring-2 focus:ring-emerald-600 focus:outline-none cursor-pointer text-right shadow-inner"
+                            >
+                              <option value="auto">🌐 القراءة التلقائية للقسم من عمود الإكسل</option>
+                              <option value="mattresses">🛏️ قسم جميع المراتب العادية والطبية (mattresses)</option>
+                              <option value="pillows">🛌 قسم المخدات والخداديات الطبية (pillows)</option>
+                              <option value="bedding">🧵 قسم المفروشات واللحف الفندقية (bedding)</option>
+                              <option value="best-sellers">🔥 قسم الأكثر مبيعاً والرواج (best-sellers)</option>
+                            </select>
+                          </div>
+
+                          <div className="flex items-center text-xs text-emerald-800 font-medium bg-emerald-50/30 p-2.5 rounded-xl border border-emerald-100/60">
+                            <span>
+                              💡 {excelTargetCategory === 'auto'
+                                ? 'سيتم اعتماد قسم كل منتج حسب القيمة المكتوبة داخل كولوم "القسم" بالملف.'
+                                : 'ممتاز! سيتم إسناد كافة المنتجات المرفوقة في هذا الملف مباشرة لهذا القسم المختار.'}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* File Drag & Drop Field */}
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+                        
+                        {/* Guidance Guide Card */}
+                        <div className="md:col-span-1 bg-white p-4 rounded-xl border border-emerald-100 space-y-3 text-xs leading-relaxed">
+                          <h5 className="font-bold text-emerald-900 flex items-center gap-1 justify-end">
+                            <AlertTriangle className="w-4 h-4 text-emerald-600" />
+                            <span>تعليمات تنسيق ملف الإكسل:</span>
+                          </h5>
+                          <ul className="space-y-1.5 text-right text-gray-700 list-disc list-inside">
+                            <li><strong>اسم المنتج:</strong> الاسم المعروض للمشتري.</li>
+                            <li><strong>القسم:</strong> (مراتب / مخدات / مفروشات).</li>
+                            <li><strong>السعر:</strong> السعر الحالي (رقم بالإنجليزية أو العربية).</li>
+                            <li><strong>السعر القديم:</strong> السعر قبل الخصم (اختياري).</li>
+                            <li><strong>الضمان:</strong> مدة الضمان (مثال: ضمان ١٠ سنوات).</li>
+                            <li><strong>رابط الصورة:</strong> رابط مباشر ومفتوح لصورة المنتج.</li>
+                            <li><strong>المقاسات والأسعار:</strong> اكتب المقاس متبوعاً بنقطتين ثم السعر وافصل بـ <code className="bg-emerald-50 text-emerald-700 px-1 py-0.5 rounded">|</code>.
+                              <p className="text-[10px] text-muted-gray mt-1 leading-snug">
+                                مثال: <code className="bg-emerald-50/80 text-emerald-800 font-mono text-[10px] px-1 rounded block mt-0.5 dir-ltr text-left">160x200: 4500 | 180x200: 5200</code>
+                              </p>
+                            </li>
+                          </ul>
+                        </div>
+
+                        {/* File Upload Zone */}
+                        <div className="md:col-span-2 flex flex-col justify-center items-center border-2 border-dashed border-emerald-300 rounded-2xl p-6 bg-gradient-to-b from-white to-emerald-50/30 hover:bg-emerald-50/50 transition-all relative min-h-[180px] text-center shadow-sm">
+                          <input
+                            ref={excelInputRef}
+                            type="file"
+                            accept=".xlsx, .xls, .csv"
+                            onChange={handleExcelUpload}
+                            className="hidden"
+                          />
+                          {isParsingExcel ? (
+                            <div className="flex flex-col items-center justify-center space-y-3 py-4 text-center animate-in fade-in">
+                              <RefreshCw className="w-12 h-12 text-emerald-600 animate-spin" />
+                              <p className="font-black text-emerald-900 text-sm sm:text-base">جاري قراءة وتحليل ملف الإكسل...</p>
+                              <p className="text-xs text-emerald-700 font-medium">يرجى الانتظار ثوانٍ معدودة لاستخراج كافة المنتجات والمقاسات من الملف</p>
+                            </div>
+                          ) : (
+                            <div className="flex flex-col items-center justify-center space-y-3">
+                              <div className="w-14 h-14 bg-emerald-100 text-emerald-700 rounded-full flex items-center justify-center shadow-inner">
+                                <UploadCloud className="w-8 h-8 animate-pulse" />
+                              </div>
+                              <div>
+                                <h4 className="font-black text-emerald-950 text-sm sm:text-base">رفع ملف المنتجات الجماعي (Excel / CSV)</h4>
+                                <p className="text-xs text-emerald-700 font-medium mt-1">يدعم الملفات الكبيرة والصغيرة دون حد أقصى للأسطر</p>
+                              </div>
+                              
+                              <button
+                                type="button"
+                                onClick={() => excelInputRef.current?.click()}
+                                className="bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white font-black text-xs sm:text-sm px-6 py-3 rounded-xl shadow-lg shadow-emerald-600/25 transition-all flex items-center gap-2 cursor-pointer mt-1"
+                              >
+                                <UploadCloud className="w-4 h-4" />
+                                <span>اضغط هنا لاختيار ملف الإكسل ورفعه الآن 📂</span>
+                              </button>
+                            </div>
+                          )}
+                        </div>
+
+                      </div>
+
+                      {/* EXCEL PREVIEW TABLE */}
+                      {excelPreviewList.length > 0 && (
+                        <div className="bg-white rounded-xl border border-emerald-100 p-4 space-y-4 animate-in fade-in duration-300 text-right">
+                          
+                          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b pb-3 border-gray-100">
+                            <div className="text-right">
+                              <h5 className="font-bold text-gray-800 text-xs sm:text-sm">🔍 معاينة المنتجات التي تم تحليلها ({excelPreviewList.length})</h5>
+                              <p className="text-[10px] text-muted-gray mt-0.5">يرجى التأكد من صحة البيانات قبل الضغط على زر الحفظ النهائي للمتجر.</p>
+                            </div>
+                            
+                            {/* Import mode and confirmation actions */}
+                            <div className="flex items-center gap-3 w-full sm:w-auto">
+                              {/* Import mode selector */}
+                              <div className="flex bg-gray-100 p-1 rounded-lg text-xs font-bold gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => setImportMode('append')}
+                                  className={`px-3 py-1 rounded-md transition-colors cursor-pointer ${
+                                    importMode === 'append' ? 'bg-primary text-white shadow-sm' : 'text-charcoal hover:bg-gray-200'
+                                  }`}
+                                >
+                                  إضافة للمتجر
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setImportMode('replace')}
+                                  className={`px-3 py-1 rounded-md transition-colors cursor-pointer ${
+                                    importMode === 'replace' ? 'bg-red-600 text-white shadow-sm' : 'text-charcoal hover:bg-gray-200'
+                                  }`}
+                                  title="حذف جميع المنتجات الحالية واستبدالها بالكامل"
+                                >
+                                  استبدال ومسح القديم
+                                </button>
+                              </div>
+
+                              <button
+                                type="button"
+                                onClick={handleConfirmImport}
+                                className="bg-emerald-600 hover:bg-emerald-700 text-white px-5 py-2 rounded-xl text-xs font-black shadow transition-all active:scale-95 flex items-center gap-1 cursor-pointer"
+                              >
+                                <Check className="w-4 h-4" />
+                                <span>حفظ وتثبيت المنتجات بالمتجر الآن</span>
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* Table structure responsive wrapper */}
+                          <div className="overflow-x-auto rounded-lg border border-gray-100">
+                            <table className="w-full text-right text-xs">
+                              <thead>
+                                <tr className="bg-gray-50 border-b border-gray-100 text-charcoal font-black">
+                                  <th className="p-2.5 text-center">الصورة</th>
+                                  <th className="p-2.5">اسم المنتج</th>
+                                  <th className="p-2.5">القسم</th>
+                                  <th className="p-2.5">السعر الفعلي</th>
+                                  <th className="p-2.5">السعر القديم</th>
+                                  <th className="p-2.5">الضمان</th>
+                                  <th className="p-2.5">المقاسات المكتشفة</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-gray-50">
+                                {excelPreviewList.map((ep, idx) => (
+                                  <tr key={idx} className="hover:bg-gray-50/50">
+                                    <td className="p-2 flex justify-center">
+                                      <div className="w-10 h-10 rounded overflow-hidden border border-gray-100">
+                                        <img src={ep.imageUrl} alt={ep.name} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                                      </div>
+                                    </td>
+                                    <td className="p-2.5 font-bold text-charcoal">{ep.name}</td>
+                                    <td className="p-2.5 text-muted-gray">
+                                      <span className="bg-gray-100 text-charcoal px-2 py-0.5 rounded text-[10px] font-medium">
+                                        {CATEGORIES.find(c => c.id === ep.category)?.name || ep.category}
+                                      </span>
+                                    </td>
+                                    <td className="p-2.5 font-bold font-mono text-primary">{ep.price.toLocaleString('ar-EG')} ج.م</td>
+                                    <td className="p-2.5 font-mono text-gray-400 line-through">
+                                      {ep.oldPrice ? `${ep.oldPrice.toLocaleString('ar-EG')} ج.م` : '—'}
+                                    </td>
+                                    <td className="p-2.5 text-emerald-800 font-bold">{ep.specs['الضمان'] || '—'}</td>
+                                    <td className="p-2.5">
+                                      {ep.sizes && ep.sizes.length > 0 ? (
+                                        <div className="flex flex-wrap gap-1">
+                                          {ep.sizes.map((sz, sIdx) => (
+                                            <span key={sIdx} className="bg-primary/10 text-primary px-1.5 py-0.5 rounded font-black text-[9px]">
+                                              {sz.size} ({sz.price.toLocaleString('ar-EG')})
+                                            </span>
+                                          ))}
+                                        </div>
+                                      ) : (
+                                        <span className="text-gray-400">سعر موحد</span>
+                                      )}
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+
+                        </div>
+                      )}
+
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {products.map((p) => (
+                      <div 
+                        key={p.id}
+                        className="border border-gray-200 rounded-2xl p-4 flex flex-col sm:flex-row gap-3.5 bg-white hover:shadow-md transition-all text-center sm:text-right items-center sm:items-start"
+                      >
+                        <div className="w-24 h-24 sm:w-20 sm:h-20 rounded-xl overflow-hidden bg-gray-50 border border-gray-100 flex-shrink-0">
+                          <img 
+                            src={p.imageUrl} 
+                            alt={p.name} 
+                            className="w-full h-full object-cover"
+                            referrerPolicy="no-referrer"
+                          />
+                        </div>
+                        
+                        <div className="flex-1 w-full flex flex-col justify-between">
+                          <div>
+                            <div className="flex flex-col sm:flex-row justify-between items-center sm:items-start gap-1">
+                              <span className="text-[10px] bg-primary/10 text-primary px-2 py-0.5 rounded-full font-bold order-2 sm:order-1">
+                                {CATEGORIES.find(c => c.id === p.category)?.name || p.category}
+                              </span>
+                              <h4 className="font-extrabold text-charcoal text-xs sm:text-sm line-clamp-1 flex-1 pr-0 sm:pr-2 order-1 sm:order-2">
+                                {p.name}
+                              </h4>
+                            </div>
+
+                            <div className="flex items-baseline justify-center sm:justify-start gap-2 mt-1">
+                              <span className="font-bold text-primary text-xs sm:text-sm font-mono">
+                                {p.price.toLocaleString('ar-EG')} جنيه
+                              </span>
+                              {p.oldPrice && (
+                                <span className="text-gray-400 text-xs line-through font-mono">
+                                  {p.oldPrice.toLocaleString('ar-EG')} جنيه
+                                </span>
+                              )}
+                            </div>
+
+                            {/* Show sizes count */}
+                            {p.sizes && p.sizes.length > 0 ? (
+                              <p className="text-[10px] text-teal-600 font-bold mt-1 text-center sm:text-right">
+                                🌟 يحتوي على ({p.sizes.length}) مقاسات مختلفة مخصصة السعر
+                              </p>
+                            ) : (
+                              <p className="text-[10px] text-muted-gray mt-1 text-center sm:text-right">
+                                سعر موحد لجميع المقاسات
+                              </p>
+                            )}
+                          </div>
+
+                          <div className="flex gap-2 justify-center sm:justify-end border-t border-gray-50 pt-2 mt-2 w-full">
+                            {!isDesigner && (
+                              <button
+                                onClick={() => handleDeleteProduct(p.id)}
+                                className="p-1 rounded hover:bg-red-50 text-red-500 hover:text-red-600 transition-colors cursor-pointer"
+                                title="حذف المنتج نهائياً"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            )}
+                            <button
+                              onClick={() => handleStartEdit(p)}
+                              className="px-2.5 py-1 bg-gray-100 hover:bg-gray-200 text-charcoal text-xs font-bold rounded flex items-center gap-1 transition-all cursor-pointer"
+                            >
+                              <Edit className="w-3.5 h-3.5" />
+                              <span>{isDesigner ? 'تعديل وصف المنتج' : 'تعديل المنتج / المقاسات'}</span>
+                            </button>
+                          </div>
+                        </div>
+
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                // Product Edit / Add Form
+                <form onSubmit={handleSaveProductForm} className="space-y-6">
+                  <div className="flex justify-between items-center border-b border-gray-100 pb-3">
+                    <button
+                      type="button"
+                      onClick={() => { setEditingProduct(null); setIsAddingNew(false); }}
+                      className="px-3 py-1.5 border border-gray-200 rounded-lg text-xs font-bold text-charcoal hover:bg-gray-50 transition-all cursor-pointer"
+                    >
+                      إلغاء والعودة للقائمة
+                    </button>
+                    <h3 className="font-extrabold text-charcoal text-sm sm:text-base">
+                      {isAddingNew ? 'إضافة منتج جديد كلياً للمتجر' : `تعديل منتج: ${prodName}`}
+                    </h3>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-right">
+                    
+                    {/* Right column: Main fields */}
+                    <div className="space-y-4">
+                      <div>
+                        <label className="text-xs font-black text-charcoal block mb-1">اسم المنتج الفاخر *</label>
+                        <input
+                          type="text"
+                          required
+                          value={prodName}
+                          onChange={(e) => setProdName(e.target.value)}
+                          placeholder="مثال: مرتبة موربيدو سوفت الطبية"
+                          className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3.5 py-2 text-xs focus:ring-1 focus:ring-primary focus:outline-none focus:bg-white text-right font-medium"
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-3">
+                        <div>
+                          <label className="text-xs font-black text-charcoal block mb-1">السعر الأساسي (ج.م) *</label>
+                          <input
+                            type="number"
+                            required
+                            min={1}
+                            value={prodPrice}
+                            onChange={(e) => setProdPrice(Number(e.target.value))}
+                            className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3.5 py-2 text-xs focus:ring-1 focus:ring-primary focus:outline-none focus:bg-white text-right font-medium"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-xs font-black text-charcoal block mb-1">السعر قبل الخصم (اختياري)</label>
+                          <input
+                            type="number"
+                            value={prodOldPrice || ''}
+                            onChange={(e) => setProdOldPrice(e.target.value ? Number(e.target.value) : undefined)}
+                            className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3.5 py-2 text-xs focus:ring-1 focus:ring-primary focus:outline-none focus:bg-white text-right font-medium"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-3">
+                        <div>
+                          <label className="text-xs font-black text-charcoal block mb-1">القسم / التصنيف *</label>
+                          <select
+                            value={prodCategory}
+                            onChange={(e) => setProdCategory(e.target.value as any)}
+                            className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-xs focus:ring-1 focus:ring-primary focus:outline-none focus:bg-white text-right font-bold cursor-pointer"
+                          >
+                            <option value="mattresses">مراتب طبية</option>
+                            <option value="pillows">مخدات طبية</option>
+                            <option value="bedding">مفروشات فندقية</option>
+                            <option value="best-sellers">الأكثر مبيعاً</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="text-xs font-black text-charcoal block mb-1">شارة ملونة مميزة (Tag)</label>
+                          <input
+                            type="text"
+                            value={prodTag}
+                            onChange={(e) => setProdTag(e.target.value)}
+                            placeholder="مثال: خصم ٤٠٪ ، مريح جداً"
+                            className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3.5 py-2 text-xs focus:ring-1 focus:ring-primary focus:outline-none focus:bg-white text-right font-medium"
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="text-xs font-black text-charcoal block mb-1">رابط صورة المنتج (URL) *</label>
+                        <input
+                          type="text"
+                          required
+                          value={prodImageUrl}
+                          onChange={(e) => setProdImageUrl(e.target.value)}
+                          className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3.5 py-2 text-xs focus:ring-1 focus:ring-primary focus:outline-none focus:bg-white text-left font-mono"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="text-xs font-black text-charcoal block mb-1">الرقم التسلسلي الفريد للقطع (S/N) *</label>
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setProdSerialNumber(`MRB-${prodCategory.substring(0, 3).toUpperCase()}-${Math.random().toString(36).substring(2, 7).toUpperCase()}`)}
+                            className="bg-primary hover:bg-primary-hover text-white text-[10px] font-bold px-3 py-2 rounded-xl transition-all active:scale-95 shrink-0 cursor-pointer"
+                          >
+                            توليد تلقائي
+                          </button>
+                          <input
+                            type="text"
+                            required
+                            value={prodSerialNumber}
+                            onChange={(e) => setProdSerialNumber(e.target.value.toUpperCase())}
+                            placeholder="مثال: MRB-MAT-A7F49"
+                            className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3.5 py-2 text-xs focus:ring-1 focus:ring-primary focus:outline-none focus:bg-white text-left font-mono font-bold"
+                          />
+                        </div>
+                        <p className="text-[10px] text-muted-gray mt-1">يُطبع هذا الرمز على ملصق المنتج أو الـ QR Code لربط المعروض الفعلي بمتجرك الإلكتروني.</p>
+                      </div>
+
+                      <div>
+                        <label className="text-xs font-black text-charcoal block mb-1">وصف المنتج ومميزاته بالتفصيل *</label>
+                        <textarea
+                          required
+                          rows={4}
+                          value={prodDescription}
+                          onChange={(e) => setProdDescription(e.target.value)}
+                          placeholder="اكتب هنا شرحاً جذاباً ومفصلاً للمنتج ومكوناته..."
+                          className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3.5 py-2 text-xs focus:ring-1 focus:ring-primary focus:outline-none focus:bg-white text-right font-medium"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Left column: Dynamic Sizes management */}
+                    <div className="bg-gray-50 p-4 rounded-2xl border border-gray-200 space-y-4">
+                      <div>
+                        <h4 className="font-extrabold text-charcoal text-xs sm:text-sm">
+                          📏 إضافة وتعديل مقاسات وأسعار المنتج
+                        </h4>
+                        <p className="text-[11px] text-muted-gray mt-1">
+                          يمكنك تحديد مقاس مخصص لكل منتج (خاصة المراتب) وربط كل مقاس بسعر خاص ومستقل!
+                        </p>
+                      </div>
+
+                      {/* Sizes list */}
+                      <div className="bg-white rounded-xl p-3 border border-gray-200 space-y-2 max-h-48 overflow-y-auto">
+                        <span className="text-[10px] font-black text-charcoal block border-b pb-1.5 mb-1.5">
+                          المقاسات المسجلة حالياً ({prodSizes.length}):
+                        </span>
+                        {prodSizes.length === 0 ? (
+                          <p className="text-xs text-muted-gray text-center py-4">لا يوجد مقاسات مخصصة مضافة بعد لهذا المنتج.</p>
+                        ) : (
+                          <div className="space-y-1.5">
+                            {prodSizes.map((sz, i) => (
+                              <div key={i} className="flex justify-between items-center text-xs bg-gray-50 p-2 rounded-lg border border-gray-100">
+                                {!isDesigner && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRemoveSizeOption(i)}
+                                    className="text-red-500 hover:text-red-600 cursor-pointer"
+                                    title="حذف هذا المقاس"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                                <div className="text-right flex items-center gap-1.5">
+                                  <span className="bg-primary/10 text-primary px-2 py-0.5 rounded text-[10px] font-bold">
+                                    {sz.price.toLocaleString('ar-EG')} ج.م
+                                  </span>
+                                  {sz.oldPrice && (
+                                    <span className="text-gray-400 line-through text-[10px]">
+                                      {sz.oldPrice.toLocaleString('ar-EG')}
+                                    </span>
+                                  )}
+                                  <span className="font-extrabold text-charcoal">{sz.size}</span>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Add new size input tool */}
+                      {!isDesigner ? (
+                        <div className="border-t border-gray-200 pt-3 space-y-2">
+                          <span className="text-[11px] font-black text-charcoal block">إضافة مقاس مخصص جديد:</span>
+                          
+                          <div className="space-y-2 bg-white p-3 rounded-xl border border-gray-200">
+                            <div>
+                              <label className="text-[10px] font-bold text-muted-gray block mb-0.5">المقاس / الأبعاد</label>
+                              <input
+                                type="text"
+                                value={newSizeName}
+                                onChange={(e) => setNewSizeName(e.target.value)}
+                                placeholder="مثال: ١٦0 × ٢٠٠ سم"
+                                className="w-full bg-gray-50 border border-gray-200 rounded-lg px-2.5 py-1.5 text-xs focus:ring-1 focus:ring-primary focus:outline-none text-right"
+                              />
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-2">
+                              <div>
+                                <label className="text-[10px] font-bold text-muted-gray block mb-0.5">السعر (ج.م)</label>
+                                <input
+                                  type="number"
+                                  value={newSizePrice || ''}
+                                  onChange={(e) => setNewSizePrice(Number(e.target.value))}
+                                  placeholder="مثال: 4500"
+                                  className="w-full bg-gray-50 border border-gray-200 rounded-lg px-2.5 py-1.5 text-xs focus:ring-1 focus:ring-primary focus:outline-none text-right"
+                                />
+                              </div>
+                              <div>
+                                <label className="text-[10px] font-bold text-muted-gray block mb-0.5">السعر قبل (اختياري)</label>
+                                <input
+                                  type="number"
+                                  value={newSizeOldPrice || ''}
+                                  onChange={(e) => setNewSizeOldPrice(e.target.value ? Number(e.target.value) : undefined)}
+                                  placeholder="مثال: 5800"
+                                  className="w-full bg-gray-50 border border-gray-200 rounded-lg px-2.5 py-1.5 text-xs focus:ring-1 focus:ring-primary focus:outline-none text-right"
+                                />
+                              </div>
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={handleAddSizeOption}
+                              className="w-full bg-[#004D95] hover:bg-[#00386E] text-white py-1.5 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1 cursor-pointer mt-2"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                              إدراج هذا المقاس للمنتج
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-xs text-amber-800 text-right leading-relaxed">
+                          💡 بصفتك مصمم الموقع، لا تملك صلاحية تعديل أو إضافة المقاسات والأسعار الخاصة بالمنتج. يمكنك فقط تعديل النص والوصف الترويجي للمنتج لمساعدتك في صياغة المحتوى بالشكل الأنسب.
+                        </div>
+                      )}
+
+                    </div>
+                  </div>
+
+                  <div className="pt-4 border-t border-gray-100 flex gap-2 justify-end">
+                    <button
+                      type="button"
+                      onClick={() => { setEditingProduct(null); setIsAddingNew(false); }}
+                      className="px-6 py-2.5 border border-gray-200 rounded-xl font-bold text-xs sm:text-sm text-charcoal hover:bg-gray-50 transition-all cursor-pointer"
+                    >
+                      إلغاء
+                    </button>
+                    <button
+                      type="submit"
+                      className="px-8 py-2.5 bg-primary hover:bg-primary-hover text-white rounded-xl font-bold text-xs sm:text-sm shadow-md transition-all cursor-pointer"
+                    >
+                      {isAddingNew ? 'إضافة المنتج للمتجر الآن' : 'حفظ وتثبيت تعديلات المنتج'}
+                    </button>
+                  </div>
+                </form>
+              )}
+
+            </div>
+          )}
+
+          {/* TAB 3: TELEGRAM BOT (Protected with Password Lock) */}
+          {activeTab === 'telegram' && (
+            <div className="space-y-6 max-w-xl mx-auto text-right">
+              
+              {!isBotUnlocked ? (
+                /* Locked State View */
+                <div className="bg-white border border-gray-200 rounded-3xl p-6 sm:p-8 shadow-xl space-y-6 text-center dir-rtl">
+                  <div className="w-16 h-16 rounded-2xl bg-[#004D95]/10 border border-[#004D95]/20 flex items-center justify-center text-[#004D95] mx-auto shadow-inner">
+                    <Lock className="w-8 h-8 text-[#004D95]" />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <h3 className="text-lg sm:text-xl font-black text-charcoal">
+                      قسم إعدادات البوت محمي بكلمة مرور
+                    </h3>
+                    <p className="text-xs sm:text-sm text-muted-gray leading-relaxed max-w-md mx-auto">
+                      لحماية توكن وإعدادات التلجرام ومنع أي تعديل أو عبث غير مصرح به، يرجى إدخال كلمة المرور الخاصة بقفل البوت لمتابعة العرض والتعديل.
+                    </p>
+                  </div>
+
+                  <form onSubmit={handleUnlockBot} className="space-y-4 max-w-sm mx-auto pt-2">
+                    <div className="space-y-1">
+                      <label className="text-xs font-bold text-charcoal block text-right">كلمة مرور قفل البوت</label>
+                      <input
+                        type="password"
+                        value={botPasswordInput}
+                        onChange={(e) => {
+                          setBotPasswordInput(e.target.value);
+                          setBotPasswordError('');
+                        }}
+                        placeholder="أدخل كلمة المرور (الافتراضية: 123456)"
+                        className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-sm text-center font-bold focus:ring-2 focus:ring-primary focus:outline-none focus:bg-white transition-all dir-ltr"
+                        autoFocus
+                      />
+                      {botPasswordError && (
+                        <p className="text-xs font-bold text-red-600 mt-2 flex items-center justify-center gap-1">
+                          <AlertTriangle className="w-4 h-4 shrink-0" />
+                          <span>{botPasswordError}</span>
+                        </p>
+                      )}
+                    </div>
+
+                    <button
+                      type="submit"
+                      className="w-full bg-primary hover:bg-primary-hover text-white py-3 rounded-xl font-black text-xs sm:text-sm shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <Unlock className="w-4 h-4" />
+                      <span>إلغاء القفل وفتح الإعدادات</span>
+                    </button>
+
+                    <div className="bg-amber-50 border border-amber-200/80 p-3 rounded-xl text-center">
+                      <p className="text-[11px] text-amber-900 font-bold">
+                        🔑 كلمة المرور الافتراضية هي: <span className="font-mono bg-amber-200 px-2 py-0.5 rounded text-amber-950 font-black">123456</span>
+                      </p>
+                      <p className="text-[10px] text-amber-700 mt-0.5">
+                        يمكنك تغييرها بسهولة في أي وقت بعد فتح القفل.
+                      </p>
+                    </div>
+                  </form>
+                </div>
+              ) : (
+                /* Unlocked State View */
+                <div className="space-y-6 animate-in fade-in duration-200">
+                  
+                  {/* Top Unlocked Banner & Controls */}
+                  <div className="bg-green-50 border border-green-200/90 p-4 rounded-2xl flex flex-col sm:flex-row items-center justify-between gap-3 text-right">
+                    <div className="flex items-center gap-2 text-green-900 text-xs sm:text-sm font-bold">
+                      <Unlock className="w-4 h-4 text-green-600 shrink-0" />
+                      <span>تم فتح القفل - إعدادات البوت متاحة للتعديل</span>
+                    </div>
+
+                    <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
+                      <button
+                        type="button"
+                        onClick={() => setIsChangingBotPass(!isChangingBotPass)}
+                        className="text-xs text-primary font-bold bg-white hover:bg-primary/5 px-3 py-1.5 rounded-lg border border-primary/20 shadow-sm transition-colors cursor-pointer"
+                      >
+                        <KeyRound className="w-3.5 h-3.5 inline ml-1" />
+                        <span>{isChangingBotPass ? 'إلغاء تغيير كلمة المرور' : 'تغيير كلمة المرور'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleLockBot}
+                        className="text-xs text-red-600 hover:text-red-700 font-bold bg-red-50 hover:bg-red-100/80 px-3 py-1.5 rounded-lg border border-red-200 transition-colors cursor-pointer"
+                      >
+                        <Lock className="w-3.5 h-3.5 inline ml-1" />
+                        <span>قفل القسم</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Change Password Collapsible Card */}
+                  {isChangingBotPass && (
+                    <form onSubmit={handleChangeBotPassword} className="bg-amber-50/90 border border-amber-200 p-4 sm:p-5 rounded-2xl space-y-4 animate-in fade-in duration-200">
+                      <div className="flex items-center gap-2 text-amber-900 font-black text-xs sm:text-sm">
+                        <KeyRound className="w-4 h-4 text-amber-700 shrink-0" />
+                        <span>تغيير كلمة مرور قفل البوت</span>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div>
+                          <label className="text-[11px] font-bold text-gray-700 block mb-1">كلمة المرور الحالية</label>
+                          <input
+                            type="password"
+                            value={currentPassForChange}
+                            onChange={(e) => setCurrentPassForChange(e.target.value)}
+                            placeholder="الافتراضية: 123456"
+                            className="w-full bg-white border border-gray-300 rounded-xl px-3 py-2 text-xs text-center font-bold focus:ring-1 focus:ring-amber-500 focus:outline-none"
+                            required
+                          />
+                        </div>
+
+                        <div>
+                          <label className="text-[11px] font-bold text-gray-700 block mb-1">كلمة المرور الجديدة</label>
+                          <input
+                            type="password"
+                            value={newBotPass}
+                            onChange={(e) => setNewBotPass(e.target.value)}
+                            placeholder="الجديدة"
+                            className="w-full bg-white border border-gray-300 rounded-xl px-3 py-2 text-xs text-center font-bold focus:ring-1 focus:ring-amber-500 focus:outline-none"
+                            required
+                          />
+                        </div>
+
+                        <div>
+                          <label className="text-[11px] font-bold text-gray-700 block mb-1">تأكيد الكلمة الجديدة</label>
+                          <input
+                            type="password"
+                            value={confirmNewBotPass}
+                            onChange={(e) => setConfirmNewBotPass(e.target.value)}
+                            placeholder="تأكيد الجديدة"
+                            className="w-full bg-white border border-gray-300 rounded-xl px-3 py-2 text-xs text-center font-bold focus:ring-1 focus:ring-amber-500 focus:outline-none"
+                            required
+                          />
+                        </div>
+                      </div>
+
+                      <button
+                        type="submit"
+                        className="w-full bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs py-2.5 rounded-xl shadow-sm transition-colors cursor-pointer"
+                      >
+                        حفظ وتثبيت كلمة المرور الجديدة
+                      </button>
+                    </form>
+                  )}
+
+                  {/* Bot Configuration Form */}
+                  <div className="bg-primary/5 p-4 rounded-2xl border border-primary/20 space-y-2">
+                    <h4 className="font-black text-primary text-sm sm:text-base">ربط إشعارات المبيعات بتطبيق تلجرام (Telegram)</h4>
+                    <p className="text-xs sm:text-sm text-muted-gray leading-relaxed">
+                      بمجرد إضافة توكن بوت التلجرام ومعرف الشات الخاص بقناتك أو حسابك، ستصلك كافة الطلبات الجديدة وتفاصيلها (سواء كاش عند الاستلام أو بالبطاقة الائتمانية) لحظة بلحظة مع نغمة التنبيه!
+                    </p>
+                  </div>
+
+                  <div className="space-y-4">
+                    <div>
+                      <label className="text-xs font-black text-charcoal block mb-1">توكن بوت التلجرام (Telegram Bot Token)</label>
+                      <input
+                        type="text"
+                        value={telegramToken}
+                        onChange={(e) => setTelegramToken(e.target.value)}
+                        placeholder="مثال: 123456789:ABCdefGhIJKlmNoPQRsTUVwxyZ"
+                        className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-2.5 text-xs sm:text-sm focus:ring-1 focus:ring-primary focus:outline-none focus:bg-white text-left font-mono"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="text-xs font-black text-charcoal block mb-1">معرف شات التلجرام (Telegram Chat ID)</label>
+                      <input
+                        type="text"
+                        value={telegramChatId}
+                        onChange={(e) => setTelegramChatId(e.target.value)}
+                        placeholder="مثال: -100123456789 أو 123456789"
+                        className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-2.5 text-xs sm:text-sm focus:ring-1 focus:ring-primary focus:outline-none focus:bg-white text-left font-mono"
+                      />
+                      <span className="text-[10px] text-muted-gray mt-1 block">
+                        * تأكد من إدخال البوت كمسؤول (Admin) في القناة أو المجموعة، أو بدء محادثة مباشرة معه أولاً إذا كان حساب شخصي.
+                      </span>
+                    </div>
+
+                    <div className="pt-4 flex gap-3">
+                      <button
+                        type="button"
+                        onClick={handleTestTelegram}
+                        disabled={testingTelegram}
+                        className="flex-1 border border-primary hover:bg-primary/5 text-primary py-2.5 rounded-xl font-bold text-xs sm:text-sm transition-all flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                      >
+                        <RefreshCw className={`w-4 h-4 ${testingTelegram ? 'animate-spin' : ''}`} />
+                        <span>إرسال رسالة تجريبية للبوت</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleSaveTelegram}
+                        className="flex-1 bg-primary hover:bg-primary-hover text-white py-2.5 rounded-xl font-bold text-xs sm:text-sm shadow-md transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <CheckCircle2 className="w-4 h-4" />
+                        <span>حفظ وتفعيل الإعدادات</span>
+                      </button>
+                    </div>
+                  </div>
+
+                </div>
+              )}
+
+            </div>
+          )}
+
+          {/* TAB 4: SECURITY */}
+          {activeTab === 'security' && (
+            <div className="space-y-6 max-w-md mx-auto text-right">
+              <div className="bg-gray-50 p-4 rounded-2xl border border-gray-200 space-y-2">
+                <h4 className="font-black text-charcoal text-sm sm:text-base flex items-center gap-1.5 justify-end">
+                  <Shield className="w-5 h-5 text-primary" />
+                  بيانات حماية لوحة التحكم
+                </h4>
+                <p className="text-xs text-muted-gray leading-relaxed">
+                  يمكنك تغيير الهاتف وكلمة المرور المخصصة للدخول للأدمن لضمان سرية طلبات وبيانات متجرك.
+                </p>
+              </div>
+
+              <div className="space-y-4">
+                <div>
+                  <label className="text-xs font-black text-charcoal block mb-1">رقم موبايل الأدمن الجديد</label>
+                  <div className="relative">
+                    <Phone className="absolute left-3 top-2.5 w-4.5 h-4.5 text-gray-400" />
+                    <input
+                      type="text"
+                      required
+                      value={adminPhone}
+                      onChange={(e) => setAdminPhone(e.target.value)}
+                      placeholder="رقم موبايل الأدمن"
+                      className="w-full bg-gray-50 border border-gray-200 rounded-xl pl-10 pr-4 py-2.5 text-xs sm:text-sm focus:ring-1 focus:ring-primary focus:outline-none focus:bg-white text-right font-bold"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="text-xs font-black text-charcoal block mb-1">كلمة المرور الجديدة للأدمن</label>
+                  <div className="relative">
+                    <Key className="absolute left-3 top-2.5 w-4.5 h-4.5 text-gray-400" />
+                    <input
+                      type="password"
+                      required
+                      value={adminPassword}
+                      onChange={(e) => setAdminPassword(e.target.value)}
+                      placeholder="كلمة المرور الجديدة"
+                      className="w-full bg-gray-50 border border-gray-200 rounded-xl pl-10 pr-4 py-2.5 text-xs sm:text-sm focus:ring-1 focus:ring-primary focus:outline-none focus:bg-white text-right font-bold"
+                    />
+                  </div>
+                </div>
+
+                <div className="pt-4">
+                  <button
+                    type="button"
+                    onClick={handleSaveSecurity}
+                    className="w-full bg-primary hover:bg-primary-hover text-white py-2.5 rounded-xl font-bold text-xs sm:text-sm shadow-md transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <UserCheck className="w-4 h-4" />
+                    <span>حفظ بيانات الأدمن الجديدة</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB: DESIGNER SECURITY */}
+          {activeTab === 'designer_security' && (
+            <div className="space-y-6 max-w-md mx-auto text-right animate-in fade-in duration-300">
+              <div className="bg-primary/5 p-4 rounded-2xl border border-primary/20 space-y-2">
+                <h4 className="font-black text-primary text-sm sm:text-base flex items-center gap-1.5 justify-end">
+                  <Key className="w-5 h-5 text-primary" />
+                  أمان وحماية حساب المصمم
+                </h4>
+                <p className="text-xs text-muted-gray leading-relaxed">
+                  يمكنك تعديل رقم الموبايل وكلمة المرور المخصصة لدخول لوحة تحكم المصمم لضمان حماية النصوص وتعديلاتك على الموقع.
+                </p>
+              </div>
+
+              <div className="space-y-4">
+                <div>
+                  <label className="text-xs font-black text-charcoal block mb-1">رقم موبايل المصمم الجديد</label>
+                  <div className="relative">
+                    <Phone className="absolute left-3 top-2.5 w-4.5 h-4.5 text-gray-400" />
+                    <input
+                      type="text"
+                      required
+                      value={designerPhone}
+                      onChange={(e) => setDesignerPhone(e.target.value)}
+                      placeholder="رقم موبايل المصمم"
+                      className="w-full bg-gray-50 border border-gray-200 rounded-xl pl-10 pr-4 py-2.5 text-xs sm:text-sm focus:ring-1 focus:ring-primary focus:outline-none focus:bg-white text-right font-bold"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="text-xs font-black text-charcoal block mb-1">كلمة المرور الجديدة للمصمم</label>
+                  <div className="relative">
+                    <Key className="absolute left-3 top-2.5 w-4.5 h-4.5 text-gray-400" />
+                    <input
+                      type="password"
+                      required
+                      value={designerPassword}
+                      onChange={(e) => setDesignerPassword(e.target.value)}
+                      placeholder="كلمة المرور الجديدة"
+                      className="w-full bg-gray-50 border border-gray-200 rounded-xl pl-10 pr-4 py-2.5 text-xs sm:text-sm focus:ring-1 focus:ring-primary focus:outline-none focus:bg-white text-right font-bold"
+                    />
+                  </div>
+                </div>
+
+                <div className="pt-4">
+                  <button
+                    type="button"
+                    onClick={handleSaveDesignerSecurity}
+                    className="w-full bg-primary hover:bg-primary-hover text-white py-2.5 rounded-xl font-bold text-xs sm:text-sm shadow-md transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <UserCheck className="w-4 h-4" />
+                    <span>حفظ بيانات المصمم الجديدة</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB: GEMINI API KEY DEDICATED MANAGEMENT */}
+          {activeTab === 'gemini_key' && (
+            <div className="space-y-6 text-right animate-in fade-in duration-300">
+              
+              {/* Banner Header */}
+              <div className="bg-gradient-to-l from-purple-950 via-purple-900 to-indigo-900 text-white p-6 rounded-2xl shadow-lg relative overflow-hidden border border-purple-800/50">
+                <div className="absolute -left-10 -bottom-10 w-48 h-48 bg-purple-500/20 rounded-full blur-2xl pointer-events-none" />
+                <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-4">
+                  <div className="space-y-2">
+                    <div className="inline-flex items-center gap-2 bg-purple-500/20 border border-purple-300/30 px-3 py-1 rounded-full text-purple-200 text-xs font-bold">
+                      <Bot className="w-4 h-4 text-purple-300" />
+                      <span>لوحة تحكم الذكاء الاصطناعي المستقلة (Dedicated AI Key Control)</span>
+                    </div>
+                    <h3 className="text-xl sm:text-2xl font-black text-white">🔑 مفتاح Gemini API لمنع توقف البوت</h3>
+                    <p className="text-purple-200 text-xs sm:text-sm max-w-2xl leading-relaxed font-light">
+                      إدارة مفتاح Google Gemini API لتغذية مساعد الذكاء الاصطناعي الذكي بالمتجر. يمكنك إضافة مفتاحك الخاص وتجربته فورياً لمنع انقطاع استجابة البوت للعملاء عند الضغط العالي.
+                    </p>
+                  </div>
+
+                  <div className="bg-white/10 backdrop-blur-md border border-white/20 p-3.5 rounded-xl text-center shrink-0 min-w-[200px]">
+                    <span className="text-[10px] text-purple-200 block mb-1">حالة المفتاح الحالي:</span>
+                    {geminiKeyInput.trim() ? (
+                      <span className="inline-flex items-center gap-1 text-emerald-300 font-extrabold text-xs bg-emerald-950/80 border border-emerald-500/40 px-3 py-1 rounded-lg shadow-sm">
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                        مفتاح خاص مفعل ومعتمد
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 text-amber-300 font-extrabold text-xs bg-amber-950/80 border border-amber-500/40 px-3 py-1 rounded-lg shadow-sm">
+                        <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+                        المفتاح الافتراضي للمنظومة
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Input & Control Card */}
+              <div className="bg-white p-6 rounded-2xl border border-purple-200 shadow-sm space-y-5">
+                <div className="flex justify-between items-center border-b border-gray-100 pb-3">
+                  <span className="text-xs font-bold text-muted-gray">أدخل أو عدّل رمز المفتاح (Key String)</span>
+                  <h4 className="font-extrabold text-charcoal text-base flex items-center gap-2">
+                    <Key className="w-5 h-5 text-purple-600" />
+                    <span>إعدادات مفتاح Gemini API</span>
+                  </h4>
+                </div>
+
+                <div className="space-y-3">
+                  <label className="text-xs font-bold text-charcoal block">
+                    رمز مفتاح Google Gemini API:
+                  </label>
+                  
+                  <div className="relative">
+                    <input
+                      type={showGeminiKeyPass ? "text" : "password"}
+                      value={geminiKeyInput}
+                      onChange={(e) => setGeminiKeyInput(e.target.value)}
+                      placeholder="ضع مفتاح AIzaSy... الخاص بك هنا"
+                      className="w-full bg-gray-50 border border-purple-200 rounded-xl pr-4 pl-28 py-3 text-xs sm:text-sm focus:ring-2 focus:ring-purple-600 focus:bg-white focus:outline-none text-left font-mono font-bold tracking-wide"
+                    />
+                    
+                    <button
+                      type="button"
+                      onClick={() => setShowGeminiKeyPass(!showGeminiKeyPass)}
+                      className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-purple-700 hover:text-purple-900 bg-purple-50 hover:bg-purple-100 px-3 py-1.5 rounded-lg border border-purple-200 transition-colors cursor-pointer"
+                    >
+                      {showGeminiKeyPass ? 'إخفاء 👁️' : 'إظهار 👁️'}
+                    </button>
+                  </div>
+
+                  <p className="text-[11px] text-muted-gray leading-relaxed">
+                    💡 يبدأ مفتاح Gemini عادةً بـ <code className="bg-purple-50 border border-purple-100 px-1.5 py-0.5 rounded font-mono text-purple-700 font-bold">AIzaSy...</code> وهو مجاني بالكامل من شركة Google.
+                  </p>
+                </div>
+
+                {/* Action Buttons */}
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-gray-100">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => handleSaveGeminiKey()}
+                      className="bg-purple-700 hover:bg-purple-800 text-white font-extrabold text-xs sm:text-sm px-5 py-2.5 rounded-xl shadow-md transition-all active:scale-95 flex items-center gap-2 cursor-pointer"
+                    >
+                      <CheckCircle2 className="w-4 h-4" />
+                      <span>حفظ وتنشيط المفتاح الفوري 💾</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleTestGeminiKey}
+                      disabled={testingGeminiKey}
+                      className="bg-purple-50 hover:bg-purple-100 text-purple-900 border border-purple-300 font-extrabold text-xs sm:text-sm px-4 py-2.5 rounded-xl transition-all active:scale-95 flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                    >
+                      <RefreshCw className={`w-4 h-4 text-purple-600 ${testingGeminiKey ? 'animate-spin' : ''}`} />
+                      <span>{testingGeminiKey ? 'جاري فحص الاتصال...' : 'اختبار صحة المفتاح الآن 🧪'}</span>
+                    </button>
+                  </div>
+
+                  {geminiKeyInput.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (confirm('هل أنت متأكد من حذف المفتاح الخاص واستعادة المفتاح الافتراضي للمنظومة؟')) {
+                          handleSaveGeminiKey('');
+                          setGeminiTestStatus(null);
+                        }
+                      }}
+                      className="text-red-600 hover:text-red-700 hover:bg-red-50 border border-red-200 px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer"
+                    >
+                      حذف واستعادة الافتراضي 🗑️
+                    </button>
+                  )}
+                </div>
+
+                {/* Live Test Result Box */}
+                {geminiTestStatus && (
+                  <div className={`p-4 rounded-xl border text-xs leading-relaxed animate-in fade-in duration-200 ${
+                    geminiTestStatus.success 
+                      ? 'bg-emerald-50 text-emerald-900 border-emerald-300' 
+                      : 'bg-red-50 text-red-900 border-red-300'
+                  }`}>
+                    <div className="flex items-start gap-2.5">
+                      {geminiTestStatus.success ? (
+                        <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+                      ) : (
+                        <ShieldAlert className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+                      )}
+                      <div>
+                        <p className="font-extrabold text-sm">{geminiTestStatus.success ? 'نتيجة الاختبار: ناجح وسليم 100%' : 'نتيجة الاختبار: فشل الاتصال'}</p>
+                        <p className="mt-1 font-medium">{geminiTestStatus.message}</p>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Guide & Steps Card */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                
+                {/* How to get key */}
+                <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-sm space-y-4">
+                  <h4 className="font-extrabold text-charcoal text-sm border-b pb-2 text-purple-900 flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-purple-600" />
+                    <span>كيف تحصل على مفتاح Gemini API مجاني؟</span>
+                  </h4>
+
+                  <ol className="space-y-3 text-xs text-charcoal list-decimal list-inside leading-relaxed font-medium">
+                    <li className="bg-purple-50/50 p-2.5 rounded-xl border border-purple-100">
+                      ادخل على منصة <a href="https://aistudio.google.com" target="_blank" rel="noreferrer" className="text-purple-700 font-bold underline">Google AI Studio (aistudio.google.com)</a> وسجل بحساب جوميل (Google) الخاص بك.
+                    </li>
+                    <li className="bg-purple-50/50 p-2.5 rounded-xl border border-purple-100">
+                      اضغط على زر <strong className="text-purple-900 font-black">"Get API Key"</strong> من القائمة الجانبية أو أعلى الصفحة.
+                    </li>
+                    <li className="bg-purple-50/50 p-2.5 rounded-xl border border-purple-100">
+                      اختر <strong className="text-purple-900 font-black">"Create API key in new project"</strong> وسيظهر لك كود المفتاح فوراً.
+                    </li>
+                    <li className="bg-purple-50/50 p-2.5 rounded-xl border border-purple-100">
+                      انسخ المفتاح وضع كوده بالأعلى واضغط على <strong className="text-purple-900 font-black">"حفظ وتنشيط المفتاح الفوري"</strong>.
+                    </li>
+                  </ol>
+                </div>
+
+                {/* Why Gemini Key */}
+                <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-sm space-y-4">
+                  <h4 className="font-extrabold text-charcoal text-sm border-b pb-2 text-purple-900 flex items-center gap-2">
+                    <Bot className="w-4 h-4 text-purple-600" />
+                    <span>مميزات وفوائد مفتاح الـ AI الخاص بالمتجر</span>
+                  </h4>
+
+                  <div className="space-y-3 text-xs text-charcoal">
+                    <div className="flex items-start gap-2.5 p-2.5 bg-gray-50 rounded-xl border border-gray-100">
+                      <span className="text-base">🚀</span>
+                      <div>
+                        <strong className="text-charcoal block font-bold">منع انقطاع وتوقف البوت:</strong>
+                        <span className="text-muted-gray text-[11px]">عند وصول المفتاح الافتراضي للحد الأقصى اليومي، يضمن مفتاحك الخاص الاستجابة المستمرة لجميع الزوار.</span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-start gap-2.5 p-2.5 bg-gray-50 rounded-xl border border-gray-100">
+                      <span className="text-base">⚡</span>
+                      <div>
+                        <strong className="text-charcoal block font-bold">سرعة استجابة فائقة:</strong>
+                        <span className="text-muted-gray text-[11px]">استجابة فورية بدون أي تأخير في اقتراح المراتب الطبية والمخدات المناسبة للعميل.</span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-start gap-2.5 p-2.5 bg-gray-50 rounded-xl border border-gray-100">
+                      <span className="text-base">🔒</span>
+                      <div>
+                        <strong className="text-charcoal block font-bold">تأمين تام وخصوصية:</strong>
+                        <span className="text-muted-gray text-[11px]">يتم حفظ المفتاح مشفراً وفي التخزين الآمن دون إتاحة الوصول له لأي طرف خارجي.</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+              </div>
+
+            </div>
+          )}
+
+          {/* TAB: DESIGNER SITE PHRASES */}
+          {activeTab === 'designer_phrases' && (
+            <div className="space-y-6 text-right animate-in fade-in duration-300">
+              <div className="bg-gradient-to-l from-[#004D95]/10 to-transparent p-5 rounded-2xl border-r-4 border-primary flex justify-between items-center flex-wrap gap-4">
+                <div>
+                  <h3 className="text-base sm:text-lg font-black text-charcoal">✏️ إدارة وتعديل نصوص وعبارات الموقع ومفاتيح AI</h3>
+                  <p className="text-xs text-muted-gray mt-1">
+                    قم بتغيير النصوص الترويجية، العناوين، الأوصاف، وبادجات العروض ومفتاح بوت الذكاء الاصطناعي (Gemini API Key).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleSavePhrases}
+                  className="bg-primary hover:bg-primary-hover text-white px-6 py-2.5 rounded-xl text-xs font-black shadow-md transition-all cursor-pointer hover:scale-105 active:scale-95 flex items-center gap-1.5"
+                >
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>حفظ نصوص الموقع ومفتاح الـ AI بالكامل</span>
+                </button>
+              </div>
+
+              {/* Designer Layout Section Reordering Control */}
+              <div className="bg-amber-50/80 p-5 rounded-2xl border border-amber-200 shadow-sm space-y-4 text-right">
+                <div className="flex justify-between items-center flex-wrap gap-2 border-b border-amber-200/80 pb-3">
+                  <span className="text-[10px] font-bold bg-amber-200 text-amber-900 px-2.5 py-0.5 rounded-full">
+                    🎨 خاص بمهام وصلاحيات المصمم
+                  </span>
+                  <h4 className="font-extrabold text-charcoal text-sm flex items-center gap-1.5 justify-end text-amber-950">
+                    <Sparkles className="w-4 h-4 text-amber-600 shrink-0" />
+                    <span>تحريك وترتيب ظهور عناصر وأقسام الصفحة الرئيسية (رفع / تنزيل)</span>
+                  </h4>
+                </div>
+                <p className="text-xs text-amber-900 leading-relaxed">
+                  يمكنك كمصمم للموقع تغيير ترتيب ونظام عرض الأقسام في الواجهة الرئيسية بسهولة عن طريق الضغط على زري (⬆️ رفع للأعلى) أو (⬇️ خفض للأسفل):
+                </p>
+
+                <div className="space-y-2">
+                  {(() => {
+                    const currentOrder = (() => {
+                      if (phrasesForm.homepage_section_order) {
+                        try {
+                          const p = JSON.parse(phrasesForm.homepage_section_order);
+                          if (Array.isArray(p) && p.length > 0) return p;
+                        } catch (e) {}
+                      }
+                      return ['hero', 'categories', 'quiz', 'catalog', 'reviews', 'iso_banner'];
+                    })();
+
+                    const sectionDefs: Record<string, { name: string; desc: string }> = {
+                      hero: { name: '🖼️ السلايدر البانر الرئيسي (Hero Slider)', desc: 'عروض الخصومات البارزة في أعلى الصفحة' },
+                      categories: { name: '🗂️ كروت المراتب والأقسام الرئيسية (Categories Grid)', desc: 'الكروت الأربعة لتصفح المراتب والمخدات' },
+                      quiz: { name: '🧠 اختبار النوم الذكي لاختيار المرتبة (Sleep Quiz)', desc: 'نموذج الأسئلة التفاعلي لترشيح المرتبة المناسبة' },
+                      catalog: { name: '🛏️ كتالوج المنتجات الرئيسي مع الفلاتر (Product Catalog)', desc: 'شبكة المنتجات المتاحة والفلترة والبحث' },
+                      reviews: { name: '⭐ آراء وتقييمات العملاء والشهادات (Customer Reviews)', desc: 'تقييمات وآراء مشتري مراتب ومفروشات موربيدو' },
+                      iso_banner: { name: '🏆 بانر شهادة الأيزو ISO 9001 والجودة (ISO Banner)', desc: 'اعتماد الجودة العالمية ISO 9001:2015 وتفعيل الضمان' },
+                    };
+
+                    return currentOrder.map((secId, idx) => {
+                      const def = sectionDefs[secId] || { name: secId, desc: '' };
+                      return (
+                        <div key={secId} className="bg-white p-3 rounded-xl border border-amber-200/80 flex items-center justify-between gap-3 shadow-sm hover:shadow transition-all">
+                          <div className="flex items-center gap-2">
+                            <span className="w-6 h-6 rounded-full bg-amber-100 text-amber-900 text-xs font-black flex items-center justify-center shrink-0">
+                              {idx + 1}
+                            </span>
+                            <div>
+                              <h5 className="font-extrabold text-charcoal text-xs sm:text-sm">{def.name}</h5>
+                              <p className="text-[10px] text-muted-gray">{def.desc}</p>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              disabled={idx === 0}
+                              onClick={() => {
+                                if (idx === 0) return;
+                                const newArr = [...currentOrder];
+                                const temp = newArr[idx - 1];
+                                newArr[idx - 1] = newArr[idx];
+                                newArr[idx] = temp;
+                                handleUpdatePhraseValue('homepage_section_order', JSON.stringify(newArr));
+                              }}
+                              className="px-2.5 py-1 bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold text-xs rounded-lg transition-colors disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer flex items-center gap-1"
+                              title="رفع هذا العنصر للأعلى"
+                            >
+                              <span>⬆️ رفع</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              disabled={idx === currentOrder.length - 1}
+                              onClick={() => {
+                                if (idx === currentOrder.length - 1) return;
+                                const newArr = [...currentOrder];
+                                const temp = newArr[idx + 1];
+                                newArr[idx + 1] = newArr[idx];
+                                newArr[idx] = temp;
+                                handleUpdatePhraseValue('homepage_section_order', JSON.stringify(newArr));
+                              }}
+                              className="px-2.5 py-1 bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold text-xs rounded-lg transition-colors disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer flex items-center gap-1"
+                              title="خفض هذا العنصر للأسفل"
+                            >
+                              <span>⬇️ تنزيل</span>
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    });
+                  })()}
+                </div>
+              </div>
+
+              {/* Link to Dedicated Gemini API Key Tab */}
+              <div className="bg-purple-50/80 p-5 rounded-2xl border border-purple-200 shadow-sm flex items-center justify-between flex-wrap gap-4">
+                <div className="space-y-1 max-w-xl">
+                  <div className="flex items-center gap-2">
+                    <span className="text-[10px] font-bold bg-purple-200 text-purple-900 px-2.5 py-0.5 rounded-full">
+                      🤖 مفرد ومستقل بالكامل
+                    </span>
+                    <h4 className="font-extrabold text-purple-950 text-sm flex items-center gap-1.5">
+                      <Bot className="w-4 h-4 text-purple-600 shrink-0" />
+                      <span>🔑 مفتاح Gemini API لمنع توقف البوت</span>
+                    </h4>
+                  </div>
+                  <p className="text-xs text-purple-900 leading-relaxed">
+                    تمت إتاحة تبويب مستقل ومخصص لمفتاح الذكاء الاصطناعي مع إمكانية فحص واختبار صحة المفتاح مباشرة.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('gemini_key')}
+                  className="bg-purple-700 hover:bg-purple-800 text-white font-extrabold text-xs px-5 py-2.5 rounded-xl transition-all shadow-md cursor-pointer shrink-0 flex items-center gap-2 hover:scale-105 active:scale-95"
+                >
+                  <Bot className="w-4 h-4" />
+                  <span>فتح تبويب مفتاح Gemini API المستقل 🚀</span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                
+                {/* Section 1: Catalog Titles */}
+                <div className="bg-white p-5 rounded-2xl border border-gray-200 space-y-4 shadow-sm">
+                  <h4 className="font-extrabold text-charcoal text-xs sm:text-sm border-b pb-2 text-primary flex items-center gap-1.5 justify-end">
+                    <span>عناوين صفحات أقسام المنتجات (Catalog Titles)</span>
+                  </h4>
+
+                  <div className="space-y-3">
+                    <div>
+                      <label className="text-xs font-bold text-muted-gray block mb-1">العنوان الرئيسي لقسم كل المنتجات (الصفحة الرئيسية)</label>
+                      <input
+                        type="text"
+                        value={phrasesForm.catalog_title_all || ''}
+                        onChange={(e) => handleUpdatePhraseValue('catalog_title_all', e.target.value)}
+                        className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-xs focus:ring-1 focus:ring-primary focus:bg-white text-right font-medium"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="text-xs font-bold text-muted-gray block mb-1">الوصف الرئيسي لقسم كل المنتجات</label>
+                      <textarea
+                        rows={2}
+                        value={phrasesForm.catalog_desc_all || ''}
+                        onChange={(e) => handleUpdatePhraseValue('catalog_desc_all', e.target.value)}
+                        className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-xs focus:ring-1 focus:ring-primary focus:bg-white text-right font-medium resize-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="text-xs font-bold text-muted-gray block mb-1">عنوان قسم المخدات والمفروشات الفندقية</label>
+                      <input
+                        type="text"
+                        value={phrasesForm.catalog_title_pillows || ''}
+                        onChange={(e) => handleUpdatePhraseValue('catalog_title_pillows', e.target.value)}
+                        className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-xs focus:ring-1 focus:ring-primary focus:bg-white text-right font-medium"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="text-xs font-bold text-muted-gray block mb-1">الوصف الفرعي لقسم المخدات والمفروشات الفندقية</label>
+                      <textarea
+                        rows={2}
+                        value={phrasesForm.catalog_desc_pillows_bedding || ''}
+                        onChange={(e) => handleUpdatePhraseValue('catalog_desc_pillows_bedding', e.target.value)}
+                        className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-xs focus:ring-1 focus:ring-primary focus:bg-white text-right font-medium resize-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="text-xs font-bold text-muted-gray block mb-1">عنوان قسم مراتب طبية وسوست منفصلة</label>
+                      <input
+                        type="text"
+                        value={phrasesForm.catalog_title_mattresses || ''}
+                        onChange={(e) => handleUpdatePhraseValue('catalog_title_mattresses', e.target.value)}
+                        className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-xs focus:ring-1 focus:ring-primary focus:bg-white text-right font-medium"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="text-xs font-bold text-muted-gray block mb-1">عنوان قسم لحف ومفروشات دافئة</label>
+                      <input
+                        type="text"
+                        value={phrasesForm.catalog_title_bedding || ''}
+                        onChange={(e) => handleUpdatePhraseValue('catalog_title_bedding', e.target.value)}
+                        className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-xs focus:ring-1 focus:ring-primary focus:bg-white text-right font-medium"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="text-xs font-bold text-muted-gray block mb-1">عنوان قسم مستلزمات ومفروشات موربيدو</label>
+                      <input
+                        type="text"
+                        value={phrasesForm.catalog_title_other || ''}
+                        onChange={(e) => handleUpdatePhraseValue('catalog_title_other', e.target.value)}
+                        className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-xs focus:ring-1 focus:ring-primary focus:bg-white text-right font-medium"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Section 2: Banner Slides */}
+                <div className="space-y-6">
+                  
+                  {/* Slide 1 */}
+                  <div className="bg-white p-5 rounded-2xl border border-gray-200 space-y-3 shadow-sm">
+                    <h4 className="font-extrabold text-charcoal text-xs sm:text-sm border-b pb-2 text-primary flex items-center gap-1.5 justify-end">
+                      <span className="bg-primary/10 text-primary px-2 py-0.5 rounded text-[10px] font-black">العرض 1</span>
+                      <span>سلايدر العروض الرئيسي (السلايد الأول)</span>
+                    </h4>
+
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="text-[10px] font-bold text-muted-gray block mb-0.5">شارة التميز (البادج)</label>
+                        <input
+                          type="text"
+                          value={phrasesForm.slide1_badge || ''}
+                          onChange={(e) => handleUpdatePhraseValue('slide1_badge', e.target.value)}
+                          className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-1.5 text-xs focus:ring-1 focus:ring-primary focus:bg-white text-right"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] font-bold text-muted-gray block mb-0.5">العنوان الفرعي</label>
+                        <input
+                          type="text"
+                          value={phrasesForm.slide1_subtitle || ''}
+                          onChange={(e) => handleUpdatePhraseValue('slide1_subtitle', e.target.value)}
+                          className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-1.5 text-xs focus:ring-1 focus:ring-primary focus:bg-white text-right"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="text-[10px] font-bold text-muted-gray block mb-0.5">العنوان العريض (الرئيسي)</label>
+                      <input
+                        type="text"
+                        value={phrasesForm.slide1_title || ''}
+                        onChange={(e) => handleUpdatePhraseValue('slide1_title', e.target.value)}
+                        className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-1.5 text-xs focus:ring-1 focus:ring-primary focus:bg-white text-right font-black"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="text-[10px] font-bold text-muted-gray block mb-0.5">الوصف الترويجي</label>
+                      <textarea
+                        rows={2}
+                        value={phrasesForm.slide1_description || ''}
+                        onChange={(e) => handleUpdatePhraseValue('slide1_description', e.target.value)}
+                        className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-1.5 text-xs focus:ring-1 focus:ring-primary focus:bg-white text-right font-medium resize-none"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Slide 2 */}
+                  <div className="bg-white p-5 rounded-2xl border border-gray-200 space-y-3 shadow-sm">
+                    <h4 className="font-extrabold text-charcoal text-xs sm:text-sm border-b pb-2 text-primary flex items-center gap-1.5 justify-end">
+                      <span className="bg-primary/10 text-primary px-2 py-0.5 rounded text-[10px] font-black">العرض 2</span>
+                      <span>سلايدر العروض الرئيسي (السلايد الثاني)</span>
+                    </h4>
+
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="text-[10px] font-bold text-muted-gray block mb-0.5">شارة العرض (البادج)</label>
+                        <input
+                          type="text"
+                          value={phrasesForm.slide2_badge || ''}
+                          onChange={(e) => handleUpdatePhraseValue('slide2_badge', e.target.value)}
+                          className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-1.5 text-xs focus:ring-1 focus:ring-primary focus:bg-white text-right"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] font-bold text-muted-gray block mb-0.5">العنوان الفرعي</label>
+                        <input
+                          type="text"
+                          value={phrasesForm.slide2_subtitle || ''}
+                          onChange={(e) => handleUpdatePhraseValue('slide2_subtitle', e.target.value)}
+                          className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-1.5 text-xs focus:ring-1 focus:ring-primary focus:bg-white text-right"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="text-[10px] font-bold text-muted-gray block mb-0.5">العنوان العريض (الرئيسي)</label>
+                      <input
+                        type="text"
+                        value={phrasesForm.slide2_title || ''}
+                        onChange={(e) => handleUpdatePhraseValue('slide2_title', e.target.value)}
+                        className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-1.5 text-xs focus:ring-1 focus:ring-primary focus:bg-white text-right font-black"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="text-[10px] font-bold text-muted-gray block mb-0.5">الوصف الترويجي</label>
+                      <textarea
+                        rows={2}
+                        value={phrasesForm.slide2_description || ''}
+                        onChange={(e) => handleUpdatePhraseValue('slide2_description', e.target.value)}
+                        className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-1.5 text-xs focus:ring-1 focus:ring-primary focus:bg-white text-right font-medium resize-none"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Slide 3 */}
+                  <div className="bg-white p-5 rounded-2xl border border-gray-200 space-y-3 shadow-sm">
+                    <h4 className="font-extrabold text-charcoal text-xs sm:text-sm border-b pb-2 text-primary flex items-center gap-1.5 justify-end">
+                      <span className="bg-primary/10 text-primary px-2 py-0.5 rounded text-[10px] font-black">العرض 3</span>
+                      <span>سلايدر العروض الرئيسي (السلايد الثالث)</span>
+                    </h4>
+
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="text-[10px] font-bold text-muted-gray block mb-0.5">شارة التميز (البادج)</label>
+                        <input
+                          type="text"
+                          value={phrasesForm.slide3_badge || ''}
+                          onChange={(e) => handleUpdatePhraseValue('slide3_badge', e.target.value)}
+                          className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-1.5 text-xs focus:ring-1 focus:ring-primary focus:bg-white text-right"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] font-bold text-muted-gray block mb-0.5">العنوان الفرعي</label>
+                        <input
+                          type="text"
+                          value={phrasesForm.slide3_subtitle || ''}
+                          onChange={(e) => handleUpdatePhraseValue('slide3_subtitle', e.target.value)}
+                          className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-1.5 text-xs focus:ring-1 focus:ring-primary focus:bg-white text-right"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="text-[10px] font-bold text-muted-gray block mb-0.5">العنوان العريض (الرئيسي)</label>
+                      <input
+                        type="text"
+                        value={phrasesForm.slide3_title || ''}
+                        onChange={(e) => handleUpdatePhraseValue('slide3_title', e.target.value)}
+                        className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-1.5 text-xs focus:ring-1 focus:ring-primary focus:bg-white text-right font-black"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="text-[10px] font-bold text-muted-gray block mb-0.5">الوصف الترويجي</label>
+                      <textarea
+                        rows={2}
+                        value={phrasesForm.slide3_description || ''}
+                        onChange={(e) => handleUpdatePhraseValue('slide3_description', e.target.value)}
+                        className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-1.5 text-xs focus:ring-1 focus:ring-primary focus:bg-white text-right font-medium resize-none"
+                      />
+                    </div>
+                  </div>
+
+                </div>
+
+                {/* Section 3: Homepage Category Cards (Images, Titles, Descriptions, Badges) */}
+                <div className="bg-white p-5 rounded-2xl border border-gray-200 space-y-4 shadow-sm md:col-span-2">
+                  <h4 className="font-extrabold text-charcoal text-xs sm:text-sm border-b pb-2 text-primary flex items-center gap-1.5 justify-end">
+                    <Sparkles className="w-4 h-4 text-primary shrink-0" />
+                    <span>🖼️ كروت الأقسام والأنواع الرئيسية (تعديل الصور والعناوين والوصف والبادج)</span>
+                  </h4>
+                  <p className="text-xs text-muted-gray leading-relaxed">
+                    تظهر هذه الكروت الأربعة في الواجهة الرئيسية. يمكنك تغيير صورة كل نوع، عنوانه، الوصف الفرعي، وبادج التميز بكل سهولة.
+                  </p>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
+                    {/* Card 1 */}
+                    <div className="p-4 rounded-xl border border-gray-200 bg-gray-50/50 space-y-3">
+                      <div className="flex items-center justify-between border-b pb-2">
+                        <span className="text-xs font-black text-primary">الكارت الأول: مراتب فندقية</span>
+                        <span className="text-[10px] bg-blue-100 text-blue-800 font-bold px-2 py-0.5 rounded-full">كارت 1</span>
+                      </div>
+                      <div>
+                        <label className="text-[10px] font-bold text-muted-gray block mb-1">عنوان الكارت الرئيسي</label>
+                        <input
+                          type="text"
+                          value={phrasesForm.cat_card1_title || 'مراتب فندقية'}
+                          onChange={(e) => handleUpdatePhraseValue('cat_card1_title', e.target.value)}
+                          className="w-full bg-white border border-gray-200 rounded-xl px-3 py-1.5 text-xs font-bold focus:ring-1 focus:ring-primary text-right"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] font-bold text-muted-gray block mb-1">الوصف الفرعي للكارت</label>
+                        <input
+                          type="text"
+                          value={phrasesForm.cat_card1_subtitle || 'راحة 5 نجوم مع ضمان 10 سنوات'}
+                          onChange={(e) => handleUpdatePhraseValue('cat_card1_subtitle', e.target.value)}
+                          className="w-full bg-white border border-gray-200 rounded-xl px-3 py-1.5 text-xs focus:ring-1 focus:ring-primary text-right"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] font-bold text-muted-gray block mb-1">رابط صورة الكارت (Image URL)</label>
+                        <input
+                          type="text"
+                          value={phrasesForm.cat_card1_image || 'https://images.unsplash.com/photo-1631049307264-da0ec9d70304?w=1000&auto=format&fit=crop&q=85'}
+                          onChange={(e) => handleUpdatePhraseValue('cat_card1_image', e.target.value)}
+                          className="w-full bg-white border border-gray-200 rounded-xl px-3 py-1.5 text-xs font-mono focus:ring-1 focus:ring-primary text-right"
+                          placeholder="https://..."
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] font-bold text-muted-gray block mb-1">نص البادج/الشارة على الصورة</label>
+                        <input
+                          type="text"
+                          value={phrasesForm.cat_card1_badge || 'الأكثر مبيعاً ⭐'}
+                          onChange={(e) => handleUpdatePhraseValue('cat_card1_badge', e.target.value)}
+                          className="w-full bg-white border border-gray-200 rounded-xl px-3 py-1.5 text-xs focus:ring-1 focus:ring-primary text-right"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Card 2 */}
+                    <div className="p-4 rounded-xl border border-gray-200 bg-gray-50/50 space-y-3">
+                      <div className="flex items-center justify-between border-b pb-2">
+                        <span className="text-xs font-black text-primary">الكارت الثاني: مراتب طبية</span>
+                        <span className="text-[10px] bg-blue-100 text-blue-800 font-bold px-2 py-0.5 rounded-full">كارت 2</span>
+                      </div>
+                      <div>
+                        <label className="text-[10px] font-bold text-muted-gray block mb-1">عنوان الكارت الرئيسي</label>
+                        <input
+                          type="text"
+                          value={phrasesForm.cat_card2_title || 'مراتب طبية'}
+                          onChange={(e) => handleUpdatePhraseValue('cat_card2_title', e.target.value)}
+                          className="w-full bg-white border border-gray-200 rounded-xl px-3 py-1.5 text-xs font-bold focus:ring-1 focus:ring-primary text-right"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] font-bold text-muted-gray block mb-1">الوصف الفرعي للكارت</label>
+                        <input
+                          type="text"
+                          value={phrasesForm.cat_card2_subtitle || 'دعم مثالي للظهر والعمود الفقري'}
+                          onChange={(e) => handleUpdatePhraseValue('cat_card2_subtitle', e.target.value)}
+                          className="w-full bg-white border border-gray-200 rounded-xl px-3 py-1.5 text-xs focus:ring-1 focus:ring-primary text-right"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] font-bold text-muted-gray block mb-1">رابط صورة الكارت (Image URL)</label>
+                        <input
+                          type="text"
+                          value={phrasesForm.cat_card2_image || 'https://images.unsplash.com/photo-1584100936595-c0654b55a2e2?w=1000&auto=format&fit=crop&q=85'}
+                          onChange={(e) => handleUpdatePhraseValue('cat_card2_image', e.target.value)}
+                          className="w-full bg-white border border-gray-200 rounded-xl px-3 py-1.5 text-xs font-mono focus:ring-1 focus:ring-primary text-right"
+                          placeholder="https://..."
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] font-bold text-muted-gray block mb-1">نص البادج/الشارة على الصورة</label>
+                        <input
+                          type="text"
+                          value={phrasesForm.cat_card2_badge || 'معتمدة طبياً 🩺'}
+                          onChange={(e) => handleUpdatePhraseValue('cat_card2_badge', e.target.value)}
+                          className="w-full bg-white border border-gray-200 rounded-xl px-3 py-1.5 text-xs focus:ring-1 focus:ring-primary text-right"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Card 3 */}
+                    <div className="p-4 rounded-xl border border-gray-200 bg-gray-50/50 space-y-3">
+                      <div className="flex items-center justify-between border-b pb-2">
+                        <span className="text-xs font-black text-primary">الكارت الثالث: سوست منفصلة</span>
+                        <span className="text-[10px] bg-blue-100 text-blue-800 font-bold px-2 py-0.5 rounded-full">كارت 3</span>
+                      </div>
+                      <div>
+                        <label className="text-[10px] font-bold text-muted-gray block mb-1">عنوان الكارت الرئيسي</label>
+                        <input
+                          type="text"
+                          value={phrasesForm.cat_card3_title || 'سوست منفصلة'}
+                          onChange={(e) => handleUpdatePhraseValue('cat_card3_title', e.target.value)}
+                          className="w-full bg-white border border-gray-200 rounded-xl px-3 py-1.5 text-xs font-bold focus:ring-1 focus:ring-primary text-right"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] font-bold text-muted-gray block mb-1">الوصف الفرعي للكارت</label>
+                        <input
+                          type="text"
+                          value={phrasesForm.cat_card3_subtitle || 'استقلالية تامة وعدم إزعاج للشريك'}
+                          onChange={(e) => handleUpdatePhraseValue('cat_card3_subtitle', e.target.value)}
+                          className="w-full bg-white border border-gray-200 rounded-xl px-3 py-1.5 text-xs focus:ring-1 focus:ring-primary text-right"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] font-bold text-muted-gray block mb-1">رابط صورة الكارت (Image URL)</label>
+                        <input
+                          type="text"
+                          value={phrasesForm.cat_card3_image || 'https://images.unsplash.com/photo-1540518614846-7ede433c5163?w=1000&auto=format&fit=crop&q=85'}
+                          onChange={(e) => handleUpdatePhraseValue('cat_card3_image', e.target.value)}
+                          className="w-full bg-white border border-gray-200 rounded-xl px-3 py-1.5 text-xs font-mono focus:ring-1 focus:ring-primary text-right"
+                          placeholder="https://..."
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] font-bold text-muted-gray block mb-1">نص البادج/الشارة على الصورة</label>
+                        <input
+                          type="text"
+                          value={phrasesForm.cat_card3_badge || 'تكنولوجيا ألمانية 🇩🇪'}
+                          onChange={(e) => handleUpdatePhraseValue('cat_card3_badge', e.target.value)}
+                          className="w-full bg-white border border-gray-200 rounded-xl px-3 py-1.5 text-xs focus:ring-1 focus:ring-primary text-right"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Card 4 */}
+                    <div className="p-4 rounded-xl border border-gray-200 bg-gray-50/50 space-y-3">
+                      <div className="flex items-center justify-between border-b pb-2">
+                        <span className="text-xs font-black text-primary">الكارت الرابع: لاتكس طبي</span>
+                        <span className="text-[10px] bg-blue-100 text-blue-800 font-bold px-2 py-0.5 rounded-full">كارت 4</span>
+                      </div>
+                      <div>
+                        <label className="text-[10px] font-bold text-muted-gray block mb-1">عنوان الكارت الرئيسي</label>
+                        <input
+                          type="text"
+                          value={phrasesForm.cat_card4_title || 'لاتكس طبي'}
+                          onChange={(e) => handleUpdatePhraseValue('cat_card4_title', e.target.value)}
+                          className="w-full bg-white border border-gray-200 rounded-xl px-3 py-1.5 text-xs font-bold focus:ring-1 focus:ring-primary text-right"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] font-bold text-muted-gray block mb-1">الوصف الفرعي للكارت</label>
+                        <input
+                          type="text"
+                          value={phrasesForm.cat_card4_subtitle || 'مرونة عالية وتهوية مستمرة صيفاً وشتاءً'}
+                          onChange={(e) => handleUpdatePhraseValue('cat_card4_subtitle', e.target.value)}
+                          className="w-full bg-white border border-gray-200 rounded-xl px-3 py-1.5 text-xs focus:ring-1 focus:ring-primary text-right"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] font-bold text-muted-gray block mb-1">رابط صورة الكارت (Image URL)</label>
+                        <input
+                          type="text"
+                          value={phrasesForm.cat_card4_image || 'https://images.unsplash.com/photo-1616046229478-9901c5536a45?w=1000&auto=format&fit=crop&q=85'}
+                          onChange={(e) => handleUpdatePhraseValue('cat_card4_image', e.target.value)}
+                          className="w-full bg-white border border-gray-200 rounded-xl px-3 py-1.5 text-xs font-mono focus:ring-1 focus:ring-primary text-right"
+                          placeholder="https://..."
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] font-bold text-muted-gray block mb-1">نص البادج/الشارة على الصورة</label>
+                        <input
+                          type="text"
+                          value={phrasesForm.cat_card4_badge || 'خامات طبيعية 100%'}
+                          onChange={(e) => handleUpdatePhraseValue('cat_card4_badge', e.target.value)}
+                          className="w-full bg-white border border-gray-200 rounded-xl px-3 py-1.5 text-xs focus:ring-1 focus:ring-primary text-right"
+                        />
+                      </div>
+                    </div>
+
+                  </div>
+                </div>
+
+                {/* Section 4: Delivery & Brand Quality Banner Controls (Designer Customization) */}
+                <div className="bg-emerald-50/80 p-5 rounded-2xl border border-emerald-200 space-y-4 shadow-sm md:col-span-2">
+                  <h4 className="font-extrabold text-emerald-950 text-xs sm:text-sm border-b border-emerald-200 pb-2 flex items-center gap-1.5 justify-end">
+                    <Truck className="w-4 h-4 text-emerald-700 shrink-0" />
+                    <span>🚚 تحكم المصمم في بانر التوصيل المجاني وشهادة الجودة (تعديل النص والإخفاء)</span>
+                  </h4>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div className="space-y-3">
+                      <div>
+                        <label className="text-xs font-bold text-emerald-900 block mb-1">العنوان الرئيسي للبانر</label>
+                        <input
+                          type="text"
+                          value={phrasesForm.iso_banner_title || 'شهادة الجودة العالمية ISO 9001:2015 المعتمدة والتوصيل المجاني'}
+                          onChange={(e) => handleUpdatePhraseValue('iso_banner_title', e.target.value)}
+                          className="w-full bg-white border border-emerald-200 rounded-xl px-3 py-2 text-xs font-bold focus:ring-1 focus:ring-emerald-500 text-right"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="text-xs font-bold text-emerald-900 block mb-1">النص العلوي (البادج)</label>
+                        <input
+                          type="text"
+                          value={phrasesForm.iso_banner_badge || 'علامة جودة معتمدة رسمياً | ISO 9001:2015'}
+                          onChange={(e) => handleUpdatePhraseValue('iso_banner_badge', e.target.value)}
+                          className="w-full bg-white border border-emerald-200 rounded-xl px-3 py-2 text-xs focus:ring-1 focus:ring-emerald-500 text-right"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="text-xs font-bold text-emerald-900 block mb-1">الوصف التفصيلي للبانر</label>
+                        <textarea
+                          rows={2}
+                          value={phrasesForm.iso_banner_desc || 'تخضع جميع مراتب ومفروشات موربيدو براند لأعلى معايير الجودة والتصنيع الفندقي العالمي مع شحن وتوصيل مجاني بالكامل والدفع بعد المعاينة والتجربة!'}
+                          onChange={(e) => handleUpdatePhraseValue('iso_banner_desc', e.target.value)}
+                          className="w-full bg-white border border-emerald-200 rounded-xl px-3 py-2 text-xs focus:ring-1 focus:ring-emerald-500 text-right resize-none"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="space-y-3 bg-white p-4 rounded-xl border border-emerald-200">
+                      <h5 className="text-xs font-black text-emerald-950 border-b pb-1">⚙️ تحكم المصمم في إخفاء البانر والصورة:</h5>
+
+                      <label className="flex items-center justify-between p-2 rounded-lg bg-gray-50 hover:bg-emerald-50/50 cursor-pointer">
+                        <span className="text-xs font-bold text-gray-800">🚫 إخفاء البانر بالكامل من الواجهة الرئيسية</span>
+                        <input
+                          type="checkbox"
+                          checked={phrasesForm.iso_banner_hidden === 'true'}
+                          onChange={(e) => handleUpdatePhraseValue('iso_banner_hidden', e.target.checked ? 'true' : 'false')}
+                          className="w-4 h-4 text-emerald-600 rounded focus:ring-emerald-500 cursor-pointer accent-emerald-600"
+                        />
+                      </label>
+
+                      <label className="flex items-center justify-between p-2 rounded-lg bg-gray-50 hover:bg-emerald-50/50 cursor-pointer">
+                        <span className="text-xs font-bold text-gray-800">🖼️ إخفاء صورة الشعار/ختم الأيزو الذهبي</span>
+                        <input
+                          type="checkbox"
+                          checked={phrasesForm.iso_banner_hide_image === 'true'}
+                          onChange={(e) => handleUpdatePhraseValue('iso_banner_hide_image', e.target.checked ? 'true' : 'false')}
+                          className="w-4 h-4 text-emerald-600 rounded focus:ring-emerald-500 cursor-pointer accent-emerald-600"
+                        />
+                      </label>
+
+                      <div className="pt-2 space-y-2 border-t border-emerald-100">
+                        <label className="text-[10px] font-bold text-emerald-900 block">نص الميزة الأولى</label>
+                        <input
+                          type="text"
+                          value={phrasesForm.iso_banner_feat1 || 'توصيل مجاني والدفع بعد المعاينة'}
+                          onChange={(e) => handleUpdatePhraseValue('iso_banner_feat1', e.target.value)}
+                          className="w-full bg-gray-50 border border-gray-200 rounded-lg px-2.5 py-1 text-xs text-right"
+                        />
+
+                        <label className="text-[10px] font-bold text-emerald-900 block">نص الميزة الثانية</label>
+                        <input
+                          type="text"
+                          value={phrasesForm.iso_banner_feat2 || 'ضمان معتمد صريح 10 سنوات'}
+                          onChange={(e) => handleUpdatePhraseValue('iso_banner_feat2', e.target.value)}
+                          className="w-full bg-gray-50 border border-gray-200 rounded-lg px-2.5 py-1 text-xs text-right"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+              </div>
+
+              <div className="pt-4 border-t border-gray-100 flex justify-end">
+                <button
+                  type="button"
+                  onClick={handleSavePhrases}
+                  className="bg-primary hover:bg-primary-hover text-white px-10 py-3.5 rounded-xl text-xs sm:text-sm font-black shadow-lg transition-all cursor-pointer hover:scale-[1.02] active:scale-95 flex items-center gap-2"
+                >
+                  <CheckCircle2 className="w-5 h-5" />
+                  <span>تثبيت وحفظ جميع نصوص الموقع الآن</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* TAB: REVIEWS MANAGEMENT */}
+          {activeTab === 'reviews' && (
+            <div className="space-y-6 text-right animate-in fade-in duration-300">
+              <div className="bg-[#49B2A4]/10 p-5 rounded-2xl border-r-4 border-[#49B2A4] flex justify-between items-center flex-wrap gap-4">
+                <div>
+                  <h3 className="text-base sm:text-lg font-black text-charcoal">⭐ إدارة التقييمات وآراء العملاء</h3>
+                  <p className="text-xs text-muted-gray mt-1">
+                    يمكنك إضافة تقييمات مخصصة لمنتجاتك بأسماء وبلدات حقيقية، أو مراجعة وحذف التقييمات السلبية أو غير اللائقة المضافة بواسطة المشترين.
+                  </p>
+                </div>
+                <div className="bg-white/80 backdrop-blur-sm border border-[#49B2A4]/20 px-4 py-2 rounded-xl text-xs font-bold text-[#49B2A4]">
+                  إجمالي التقييمات النشطة: {reviews.length} تقييم
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
+                
+                {/* Add Custom Review Form */}
+                <form onSubmit={handleAddCustomReview} className="bg-white p-5 rounded-2xl border border-gray-200 space-y-4 shadow-sm lg:col-span-1">
+                  <h4 className="font-extrabold text-charcoal text-sm border-b pb-2 text-primary flex items-center gap-1.5 justify-end">
+                    <Plus className="w-4.5 h-4.5 text-primary shrink-0" />
+                    <span>إضافة تقييم/رأي جديد</span>
+                  </h4>
+
+                  <div className="space-y-3">
+                    <div>
+                      <label className="text-[10px] font-bold text-muted-gray block mb-1">اسم العميل/الشخص:</label>
+                      <input
+                        type="text"
+                        required
+                        value={newRevName}
+                        onChange={(e) => setNewRevName(e.target.value)}
+                        placeholder="مثال: أ. محمد عبد الرحمن"
+                        className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-xs focus:ring-1 focus:ring-primary focus:bg-white text-right font-medium"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="text-[10px] font-bold text-muted-gray block mb-1">تاريخ التقييم:</label>
+                        <input
+                          type="text"
+                          required
+                          value={newRevDate}
+                          onChange={(e) => setNewRevDate(e.target.value)}
+                          placeholder="مثال: اليوم أو منذ يومين"
+                          className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-xs focus:ring-1 focus:ring-primary focus:bg-white text-right font-medium"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] font-bold text-muted-gray block mb-1">الموقع/المحافظة:</label>
+                        <input
+                          type="text"
+                          required
+                          value={newRevLocation}
+                          onChange={(e) => setNewRevLocation(e.target.value)}
+                          placeholder="مثال: التجمع، القاهرة"
+                          className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-xs focus:ring-1 focus:ring-primary focus:bg-white text-right font-medium"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="text-[10px] font-bold text-muted-gray block mb-1">المنتج المُقيم:</label>
+                      <select
+                        value={newRevProductName}
+                        onChange={(e) => setNewRevProductName(e.target.value)}
+                        className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-xs focus:ring-1 focus:ring-primary focus:bg-white text-right font-medium"
+                      >
+                        {products.map((p) => (
+                          <option key={p.id} value={p.name}>
+                            {p.name}
+                          </option>
+                        ))}
+                        <option value="موقع موربيدو والخدمة بشكل عام">موقع موربيدو والخدمة بشكل عام</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="text-[10px] font-bold text-muted-gray block mb-1">التقييم بالنجوم:</label>
+                      <div className="flex items-center gap-1.5 justify-end" dir="ltr">
+                        {[1, 2, 3, 4, 5].map((star) => (
+                          <button
+                            key={star}
+                            type="button"
+                            onClick={() => setNewRevRating(star)}
+                            className="p-1 hover:scale-110 transition-transform duration-100 cursor-pointer"
+                          >
+                            <Star 
+                              className={`w-5 h-5 ${
+                                star <= newRevRating 
+                                  ? 'text-amber-500 fill-amber-500' 
+                                  : 'text-gray-300'
+                              }`} 
+                            />
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="text-[10px] font-bold text-muted-gray block mb-1">التعليق/مراجعة العميل:</label>
+                      <textarea
+                        required
+                        rows={3}
+                        value={newRevComment}
+                        onChange={(e) => setNewRevComment(e.target.value)}
+                        placeholder="اكتب تفاصيل التقييم الإيجابية والتعليق الفعلي..."
+                        className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-xs focus:ring-1 focus:ring-primary focus:bg-white text-right font-medium resize-none"
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-end gap-2 pt-1">
+                      <label className="text-xs font-extrabold text-charcoal cursor-pointer select-none" htmlFor="verifiedRev">
+                        مشتري معتمد (حساب حقيقي)
+                      </label>
+                      <input
+                        id="verifiedRev"
+                        type="checkbox"
+                        checked={newRevVerified}
+                        onChange={(e) => setNewRevVerified(e.target.checked)}
+                        className="w-4 h-4 rounded text-primary focus:ring-primary cursor-pointer"
+                      />
+                    </div>
+
+                    <button
+                      type="submit"
+                      className="w-full bg-primary hover:bg-primary-hover text-white py-2 rounded-xl font-bold text-xs shadow-md transition-all cursor-pointer hover:scale-[1.02] active:scale-95 flex items-center justify-center gap-1.5"
+                    >
+                      <Plus className="w-4.5 h-4.5" />
+                      <span>إضافة التقييم للموقع</span>
+                    </button>
+                  </div>
+                </form>
+
+                {/* Active Reviews Table / Grid */}
+                <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-sm lg:col-span-2 space-y-4">
+                  <h4 className="font-extrabold text-charcoal text-sm border-b pb-2 text-primary flex items-center gap-1.5 justify-end">
+                    <span>التقييمات والآراء النشطة حالياً</span>
+                  </h4>
+
+                  {reviews.length === 0 ? (
+                    <div className="text-center py-12 text-muted-gray text-xs sm:text-sm">
+                      📭 لا توجد أي تقييمات مضافة حالياً. يرجى البدء في إضافة أول تقييم مخصص لمنتجاتك من خلال النموذج المنسدل.
+                    </div>
+                  ) : (
+                    <div className="space-y-3 max-h-[500px] overflow-y-auto pr-1">
+                      {reviews.map((rev) => (
+                        <div 
+                          key={rev.id} 
+                          className="p-3 border border-gray-100 rounded-xl bg-gray-50/50 hover:bg-gray-50 transition-colors flex justify-between items-start gap-4 text-xs"
+                        >
+                          {/* Delete Review Button */}
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteReview(rev.id)}
+                            className="p-1.5 rounded-lg text-red-500 hover:bg-red-50 hover:text-red-600 transition-colors cursor-pointer shrink-0"
+                            title="حذف التقييم"
+                          >
+                            <Trash2 className="w-4.5 h-4.5" />
+                          </button>
+
+                          {/* Review Detail Text */}
+                          <div className="space-y-1.5 flex-1 text-right">
+                            <div className="flex items-center justify-end gap-2 flex-wrap">
+                              <span className="text-[10px] text-gray-400 font-light">{rev.date || 'اليوم'}</span>
+                              <div className="flex text-amber-500" dir="ltr">
+                                {Array.from({ length: Math.min(5, Math.max(1, Number(rev.rating) || 5)) }).map((_, i) => (
+                                  <Star key={i} className="w-3 h-3 fill-amber-500 stroke-amber-500" />
+                                ))}
+                              </div>
+                              <span className="bg-primary/10 text-primary text-[10px] font-black px-1.5 py-0.5 rounded-md">
+                                {rev.productName || 'موقع موربيدو والخدمة'}
+                              </span>
+                              <span className="font-extrabold text-charcoal">{rev.name}</span>
+                              <span className="text-gray-400 font-light">({rev.location || 'مصر'})</span>
+                            </div>
+                            
+                            <p className="text-charcoal leading-relaxed font-light text-[11px] bg-white border border-gray-100 p-2.5 rounded-lg shadow-sm">
+                              "{rev.comment}"
+                            </p>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+              </div>
+            </div>
+          )}
+
+          {/* TAB: COUPONS MANAGEMENT */}
+          {activeTab === 'coupons' && (
+            <div className="space-y-6 text-right animate-in fade-in duration-300">
+              <div className="bg-emerald-50/50 p-5 rounded-2xl border-r-4 border-emerald-600 flex justify-between items-center flex-wrap gap-4">
+                <div>
+                  <h3 className="text-base sm:text-lg font-black text-charcoal">🎫 إدارة كوبونات وأكواد الخصم</h3>
+                  <p className="text-xs text-muted-gray mt-1">
+                    يمكنك إنشاء وتعديل كوبونات الخصم الترويجية لعملائك، وتحديد حد أدنى للمشتريات لتفعيل الخصم.
+                  </p>
+                </div>
+                <div className="bg-white/80 backdrop-blur-sm border border-emerald-200 px-4 py-2 rounded-xl text-xs font-bold text-emerald-700">
+                  إجمالي الكوبونات: {coupons.length} كوبون
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
+                
+                {/* Add Custom Coupon Form */}
+                <form onSubmit={handleAddCoupon} className="bg-white p-5 rounded-2xl border border-gray-200 space-y-4 shadow-sm lg:col-span-1">
+                  <h4 className="font-extrabold text-charcoal text-sm border-b pb-2 text-primary flex items-center gap-1.5 justify-end">
+                    <Plus className="w-4.5 h-4.5 text-primary shrink-0" />
+                    <span>إنشاء كوبون خصم جديد</span>
+                  </h4>
+
+                  <div className="space-y-3">
+                    <div>
+                      <label className="text-[10px] font-bold text-muted-gray block mb-1">رمز الكوبون (كود التفعيل):</label>
+                      <input
+                        type="text"
+                        required
+                        value={newCouponCode}
+                        onChange={(e) => setNewCouponCode(e.target.value)}
+                        placeholder="مثال: BLACKFRIDAY30"
+                        className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-xs focus:ring-1 focus:ring-primary focus:bg-white text-right font-mono uppercase"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="text-[10px] font-bold text-muted-gray block mb-1">نوع الخصم:</label>
+                        <select
+                          value={newCouponType}
+                          onChange={(e) => setNewCouponType(e.target.value as any)}
+                          className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-xs focus:ring-1 focus:ring-primary focus:bg-white text-right font-medium"
+                        >
+                          <option value="percentage">نسبة مئوية (%)</option>
+                          <option value="fixed">خصم ثابت (ج.م)</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="text-[10px] font-bold text-muted-gray block mb-1">قيمة الخصم:</label>
+                        <input
+                          type="number"
+                          required
+                          min={1}
+                          value={newCouponValue}
+                          onChange={(e) => setNewCouponValue(Number(e.target.value))}
+                          placeholder={newCouponType === 'percentage' ? 'مثال: 10' : 'مثال: 150'}
+                          className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-xs focus:ring-1 focus:ring-primary focus:bg-white text-right font-medium"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="text-[10px] font-bold text-muted-gray block mb-1">الحد الأدنى للطلب (ج.م):</label>
+                      <input
+                        type="number"
+                        required
+                        min={0}
+                        value={newCouponMinOrder}
+                        onChange={(e) => setNewCouponMinOrder(Number(e.target.value))}
+                        placeholder="مثال: 1500 (أو 0 بدون حد)"
+                        className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-xs focus:ring-1 focus:ring-primary focus:bg-white text-right font-medium"
+                      />
+                      <span className="text-[9px] text-muted-gray mt-1 block leading-relaxed">
+                        * لن يتم تفعيل الكوبون في سلة المشتريات إلا إذا تجاوزت قيمة المشتريات هذا الحد.
+                      </span>
+                    </div>
+
+                    <button
+                      type="submit"
+                      className="w-full bg-primary hover:bg-primary-hover text-white py-2.5 rounded-xl font-bold text-xs shadow-md transition-all cursor-pointer hover:scale-[1.02] active:scale-95 flex items-center justify-center gap-1.5"
+                    >
+                      <Plus className="w-4.5 h-4.5" />
+                      <span>إنشاء وتفعيل الكوبون</span>
+                    </button>
+                  </div>
+                </form>
+
+                {/* Coupons List Table */}
+                <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-sm lg:col-span-2 space-y-4">
+                  <h4 className="font-extrabold text-charcoal text-sm border-b pb-2 text-primary flex items-center gap-1.5 justify-end">
+                    <span>الكوبونات والرموز المتاحة حالياً</span>
+                  </h4>
+
+                  {coupons.length === 0 ? (
+                    <div className="text-center py-12 text-muted-gray text-xs sm:text-sm">
+                      🎫 لا توجد أي كوبونات خصم مضافة حالياً. يرجى البدء في إنشاء أول كوبون خصم.
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto rounded-xl border border-gray-100">
+                      <table className="w-full text-right text-xs">
+                        <thead>
+                          <tr className="bg-gray-50 border-b border-gray-100 text-charcoal font-black">
+                            <th className="p-3 text-center">التحكم</th>
+                            <th className="p-3">تاريخ الإنشاء</th>
+                            <th className="p-3">حالة الكوبون</th>
+                            <th className="p-3">الحد الأدنى للطلب</th>
+                            <th className="p-3">قيمة الخصم</th>
+                            <th className="p-3">نوع الخصم</th>
+                            <th className="p-3">الكود</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-gray-50">
+                          {coupons.map((c) => (
+                            <tr key={c.id} className="hover:bg-gray-50/50">
+                              <td className="p-2 text-center">
+                                <div className="flex items-center justify-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteCoupon(c.id)}
+                                    className="p-1.5 rounded-lg text-red-500 hover:bg-red-50 hover:text-red-600 transition-colors cursor-pointer"
+                                    title="حذف نهائي"
+                                  >
+                                    <Trash2 className="w-4 h-4" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleToggleCouponStatus(c.id)}
+                                    className={`px-2 py-1 rounded text-[10px] font-bold cursor-pointer ${
+                                      c.isActive 
+                                        ? 'bg-amber-50 text-amber-700 hover:bg-amber-100' 
+                                        : 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                                    }`}
+                                  >
+                                    {c.isActive ? 'تعطيل الكوبون' : 'تنشيط الكوبون'}
+                                  </button>
+                                </div>
+                              </td>
+                              <td className="p-3 text-gray-500 font-mono">{c.createdAt || 'غير محدد'}</td>
+                              <td className="p-3">
+                                <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                  c.isActive 
+                                    ? 'bg-emerald-100 text-emerald-800' 
+                                    : 'bg-red-100 text-red-800'
+                                }`}>
+                                  {c.isActive ? 'نشط ومفعل' : 'معطل ومغلق'}
+                                </span>
+                              </td>
+                              <td className="p-3 font-mono font-bold text-charcoal">
+                                {c.minOrderValue > 0 ? `${c.minOrderValue.toLocaleString('ar-EG')} ج.م` : 'بدون حد أدنى'}
+                              </td>
+                              <td className="p-3 font-mono font-black text-primary">
+                                {c.value.toLocaleString('ar-EG')}
+                                {c.type === 'percentage' ? '%' : ' ج.م'}
+                              </td>
+                              <td className="p-3 font-medium text-charcoal">
+                                {c.type === 'percentage' ? 'نسبة مئوية' : 'خصم نقدي ثابت'}
+                              </td>
+                              <td className="p-3">
+                                <span className="font-mono bg-gray-100 px-2 py-0.5 rounded text-charcoal font-black text-xs border border-gray-200">
+                                  {c.code}
+                                </span>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+
+              </div>
+            </div>
+          )}
+
+          {/* TAB: SHIPPING & GOVERNORATES MANAGEMENT */}
+          {activeTab === 'shipping' && (
+            <div className="space-y-6 text-right animate-in fade-in duration-300 font-sans">
+              
+              {/* Top Banner */}
+              <div className="bg-sky-50/80 p-5 rounded-2xl border-r-4 border-sky-600 flex justify-between items-center flex-wrap gap-4 shadow-sm">
+                <div>
+                  <h3 className="text-base sm:text-lg font-black text-charcoal flex items-center gap-2 justify-end">
+                    <Truck className="w-5.5 h-5.5 text-sky-600 shrink-0" />
+                    <span>🚚 إدارة وإعدادات أسعار الشحن والتوصيل للمحافظات</span>
+                  </h3>
+                  <p className="text-xs text-muted-gray mt-1 leading-relaxed">
+                    يمكنك الاختيار بين توحيد سعر الشحن لجميع المحافظات أو تخصيص تسعيرة شحن مختلفة لكل محافظة بحسب بُعدها الجغرافي.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleSaveShipping}
+                  className="bg-sky-600 hover:bg-sky-700 text-white font-bold text-xs sm:text-sm px-6 py-2.5 rounded-xl shadow-md transition-all flex items-center gap-2 cursor-pointer active:scale-95"
+                >
+                  <CheckCircle2 className="w-4.5 h-4.5" />
+                  <span>حفظ إعدادات الشحن 💾</span>
+                </button>
+              </div>
+
+              {/* Mode & Threshold Options Grid */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                
+                {/* 1. Shipping Mode Selector Card */}
+                <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-sm space-y-4">
+                  <h4 className="font-extrabold text-charcoal text-sm border-b pb-2 flex items-center gap-2 justify-end text-primary">
+                    <Settings className="w-4 h-4 text-primary shrink-0" />
+                    <span>نظام تكلفة الشحن الأساسي</span>
+                  </h4>
+
+                  <div className="space-y-3">
+                    {/* Unified Mode Option */}
+                    <div 
+                      onClick={() => setShippingForm(prev => ({ ...prev, mode: 'unified' }))}
+                      className={`flex items-start gap-3 p-3.5 rounded-xl border-2 cursor-pointer transition-all ${
+                        shippingForm.mode === 'unified' 
+                          ? 'border-primary bg-primary/5' 
+                          : 'border-gray-200 hover:border-gray-300'
+                      }`}
+                    >
+                      <input 
+                        type="radio" 
+                        name="shipping_mode" 
+                        checked={shippingForm.mode === 'unified'} 
+                        onChange={() => setShippingForm(prev => ({ ...prev, mode: 'unified' }))}
+                        className="mt-1 text-primary focus:ring-primary"
+                      />
+                      <div className="flex-1">
+                        <div className="flex items-center justify-between">
+                          <span className="font-bold text-sm text-charcoal">سعر شحن موحد لكافة المحافظات</span>
+                          <span className="text-[10px] font-extrabold bg-blue-100 text-blue-800 px-2 py-0.5 rounded-full">سريع وموحد</span>
+                        </div>
+                        <p className="text-xs text-muted-gray mt-1">
+                          تثبيت قيمة شحن واحدة لجميع الطلبات بغض النظر عن المحافظة المختارة.
+                        </p>
+                        {shippingForm.mode === 'unified' && (
+                          <div className="mt-3 flex items-center gap-2 bg-white p-2.5 rounded-xl border border-gray-200 shadow-inner">
+                            <span className="text-xs font-bold text-charcoal">تكلفة الشحن الموحدة:</span>
+                            <input 
+                              type="number"
+                              min={0}
+                              value={shippingForm.unifiedRate}
+                              onChange={(e) => setShippingForm(prev => ({ ...prev, unifiedRate: Math.max(0, parseArabicNumber(e.target.value)) }))}
+                              className="w-24 bg-gray-50 border border-gray-300 rounded-lg px-2.5 py-1 text-xs font-mono font-bold text-center text-primary focus:bg-white"
+                            />
+                            <span className="text-xs font-bold text-muted-gray">ج.م</span>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Custom Rates per Governorate Option */}
+                    <div 
+                      onClick={() => setShippingForm(prev => ({ ...prev, mode: 'custom' }))}
+                      className={`flex items-start gap-3 p-3.5 rounded-xl border-2 cursor-pointer transition-all ${
+                        shippingForm.mode === 'custom' 
+                          ? 'border-primary bg-primary/5' 
+                          : 'border-gray-200 hover:border-gray-300'
+                      }`}
+                    >
+                      <input 
+                        type="radio" 
+                        name="shipping_mode" 
+                        checked={shippingForm.mode === 'custom'} 
+                        onChange={() => setShippingForm(prev => ({ ...prev, mode: 'custom' }))}
+                        className="mt-1 text-primary focus:ring-primary"
+                      />
+                      <div className="flex-1">
+                        <div className="flex items-center justify-between">
+                          <span className="font-bold text-sm text-charcoal">تسعير مخصص حسب المحافظة</span>
+                          <span className="text-[10px] font-extrabold bg-amber-100 text-amber-800 px-2 py-0.5 rounded-full">تحديد دقيق</span>
+                        </div>
+                        <p className="text-xs text-muted-gray mt-1">
+                          تحديد تسعيرة شحن مختلفة لكل محافظة بحسب بُعدها الجغرافي (مثلاً القاهرة 40 ج.م، أسوان 100 ج.م...).
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* 2. Free Shipping Threshold Card */}
+                <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-sm space-y-4">
+                  <h4 className="font-extrabold text-charcoal text-sm border-b pb-2 flex items-center gap-2 justify-end text-emerald-700">
+                    <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span>قواعد الشحن المجاني التلقائي</span>
+                  </h4>
+
+                  <div className="space-y-4">
+                    <label className="flex items-center gap-3 p-3.5 rounded-xl border border-emerald-200 bg-emerald-50/50 cursor-pointer">
+                      <input 
+                        type="checkbox"
+                        checked={shippingForm.enableFreeShippingThreshold}
+                        onChange={(e) => setShippingForm(prev => ({ ...prev, enableFreeShippingThreshold: e.target.checked }))}
+                        className="w-4 h-4 text-emerald-600 rounded focus:ring-emerald-500"
+                      />
+                      <span className="text-xs font-bold text-charcoal">تفعيل الشحن المجاني التلقائي للطلبات ذات القيمة العالية</span>
+                    </label>
+
+                    {shippingForm.enableFreeShippingThreshold && (
+                      <div className="space-y-2.5 bg-white p-3.5 rounded-xl border border-gray-200">
+                        <label className="text-xs font-bold text-charcoal block">
+                          الحد الأدنى لإجمالي المشتريات للحصول على شحن مجاني:
+                        </label>
+                        <div className="flex items-center gap-2">
+                          <input 
+                            type="number"
+                            min={0}
+                            value={shippingForm.freeShippingThreshold}
+                            onChange={(e) => setShippingForm(prev => ({ ...prev, freeShippingThreshold: Math.max(0, parseArabicNumber(e.target.value)) }))}
+                            className="flex-1 bg-gray-50 border border-gray-300 rounded-xl px-3 py-2 text-xs font-mono font-bold text-primary text-right focus:bg-white"
+                            placeholder="مثال: 2000"
+                          />
+                          <span className="text-xs font-bold text-muted-gray">جنيه مصري</span>
+                        </div>
+                        <p className="text-[11px] text-muted-gray leading-relaxed">
+                          سيحصل العميل على شحن مجاني 100% تلقائياً عند وصول المجموع الفرعي لسلة التسوق إلى هذا المبلغ أو أكثر.
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+              </div>
+
+              {/* 3. Governorates Rates Grid */}
+              <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-sm space-y-4">
+                <div className="flex justify-between items-center flex-wrap gap-3 border-b pb-3">
+                  <div>
+                    <h4 className="font-extrabold text-charcoal text-sm flex items-center gap-2 justify-end">
+                      <MapPin className="w-4 h-4 text-primary shrink-0" />
+                      <span>جدول أسعار الشحن لكافة المحافظات الـ 27</span>
+                    </h4>
+                    <p className="text-xs text-muted-gray mt-0.5">
+                      {shippingForm.mode === 'unified' 
+                        ? 'ملاحظة: أنت حالياً في وضع "السعر الموحد". يمكنك ضبط قيم كل محافظة للجاهزية عند التحويل لـ "التسعير المخصص".'
+                        : 'يمكنك تعديل سعر الشحن المخصص لكل محافظة بشكل فردي.'}
+                    </p>
+                  </div>
+
+                  {/* Bulk Operations */}
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <div className="flex items-center gap-1.5 bg-gray-50 border border-gray-200 p-1 rounded-xl">
+                      <input 
+                        type="number" 
+                        min={0}
+                        value={bulkRateInput}
+                        onChange={(e) => setBulkRateInput(Math.max(0, parseArabicNumber(e.target.value)))}
+                        className="w-16 bg-white border border-gray-300 rounded-lg px-2 py-1 text-xs font-mono text-center font-bold"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleApplyBulkRate}
+                        className="bg-primary hover:bg-primary-hover text-white text-xs font-bold px-3 py-1 rounded-lg transition-colors cursor-pointer"
+                      >
+                        تطبيق على الجميع
+                      </button>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={handleSetAllFreeShipping}
+                      className="bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200 text-xs font-bold px-3 py-2 rounded-xl transition-colors cursor-pointer"
+                    >
+                      جعل الشحن مجاناً للجميع
+                    </button>
+                  </div>
+                </div>
+
+                {/* Search Bar */}
+                <div className="relative">
+                  <input 
+                    type="text"
+                    value={govSearch}
+                    onChange={(e) => setGovSearch(e.target.value)}
+                    placeholder="ابحث عن اسم المحافظة (مثال: القاهرة، الإسكندرية، أسوان، المنصورة)..."
+                    className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-2.5 pr-10 text-xs text-right focus:bg-white focus:ring-1 focus:ring-primary"
+                  />
+                  <Search className="w-4 h-4 text-muted-gray absolute right-3 top-3" />
+                </div>
+
+                {/* Governorates Cards Grid */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3.5 pt-2">
+                  {GOVERNORATES
+                    .filter(g => g.includes(govSearch.trim()))
+                    .map((gov) => {
+                      const currentCost = shippingForm.rates?.[gov] ?? shippingForm.unifiedRate ?? 50;
+                      const isFree = currentCost === 0;
+
+                      return (
+                        <div 
+                          key={gov}
+                          className={`p-3.5 rounded-xl border transition-all flex flex-col justify-between space-y-3 bg-white shadow-xs ${
+                            isFree ? 'border-emerald-300 bg-emerald-50/30' : 'border-gray-200 hover:border-gray-300'
+                          }`}
+                        >
+                          {/* Header Row */}
+                          <div className="flex justify-between items-center gap-2">
+                            <span className="font-extrabold text-xs sm:text-sm text-charcoal truncate">{gov}</span>
+                            {isFree ? (
+                              <span className="text-[10px] font-black bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-md shrink-0">
+                                شحن مجاني
+                              </span>
+                            ) : (
+                              <span className="text-[10px] font-mono font-bold text-muted-gray bg-gray-100 px-2 py-0.5 rounded-md shrink-0">
+                                {currentCost} ج.م
+                              </span>
+                            )}
+                          </div>
+
+                          {/* Input & Quick Toggle Row */}
+                          <div className="flex items-center justify-between gap-2 pt-2 border-t border-gray-100">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <input 
+                                type="number"
+                                min={0}
+                                value={currentCost}
+                                onChange={(e) => {
+                                  const val = Math.max(0, parseArabicNumber(e.target.value));
+                                  setShippingForm(prev => ({
+                                    ...prev,
+                                    rates: { ...prev.rates, [gov]: val }
+                                  }));
+                                }}
+                                className="w-16 sm:w-20 bg-gray-50 border border-gray-300 rounded-lg px-2 py-1 text-xs font-mono font-bold text-center text-primary focus:bg-white focus:ring-1 focus:ring-primary shrink-0"
+                              />
+                              <span className="text-[11px] font-bold text-muted-gray shrink-0">ج.م</span>
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setShippingForm(prev => ({
+                                  ...prev,
+                                  rates: { ...prev.rates, [gov]: isFree ? 50 : 0 }
+                                }));
+                              }}
+                              className={`text-[11px] font-bold px-2.5 py-1 rounded-lg border cursor-pointer transition-all shrink-0 ${
+                                isFree 
+                                  ? 'bg-gray-100 text-charcoal border-gray-300 hover:bg-gray-200' 
+                                  : 'bg-emerald-600 text-white border-emerald-600 hover:bg-emerald-700 shadow-xs'
+                              }`}
+                            >
+                              {isFree ? 'إلغاء' : 'مجاني'}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                </div>
+
+                {/* Save Bottom Button */}
+                <div className="pt-4 border-t flex justify-end">
+                  <button
+                    type="button"
+                    onClick={handleSaveShipping}
+                    className="w-full sm:w-auto bg-primary hover:bg-primary-hover text-white font-bold text-sm px-8 py-3 rounded-xl shadow-lg transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-95"
+                  >
+                    <CheckCircle2 className="w-5 h-5" />
+                    <span>حفظ إعدادات وأسعار الشحن الجديدة 💾</span>
+                  </button>
+                </div>
+
+              </div>
+
+            </div>
+          )}
+
+          {/* TAB 8: USERS & RBAC PERMISSIONS MANAGEMENT (إدارة الحسابات والصلاحيات) */}
+          {activeTab === 'users' && (
+            <div className="space-y-6 text-right animate-in fade-in duration-300">
+              
+              {/* Top Banner */}
+              <div className="bg-gradient-to-r from-purple-900 via-indigo-900 to-slate-900 rounded-2xl p-5 text-white shadow-lg flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+                <div>
+                  <div className="flex items-center gap-2 mb-1">
+                    <ShieldCheck className="w-6 h-6 text-purple-400" />
+                    <h3 className="text-xl font-black">إدارة الحسابات وصلاحيات المهام (RBAC System)</h3>
+                  </div>
+                  <p className="text-xs text-purple-200/90 max-w-xl">
+                    أنشئ حسابات مخصصة لموظفي المبيعات، مسؤولي المخازن والمصممين، وحدد ما يمكنهم رؤيته وتعديله داخل لوحة التحكم بدقة كاملة.
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setShowAddUserModal(true)}
+                  className="bg-purple-600 hover:bg-purple-500 text-white font-black text-xs sm:text-sm px-5 py-3 rounded-xl shadow-md transition-all active:scale-95 flex items-center gap-2 cursor-pointer shrink-0"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>إضافة حساب جديد وتحديد الصلاحيات ➕</span>
+                </button>
+              </div>
+
+              {/* Create User Modal / Drawer */}
+              {showAddUserModal && (
+                <form onSubmit={handleCreateUserAccount} className="bg-purple-50/70 border-2 border-purple-200 rounded-2xl p-5 space-y-5 animate-in slide-in-from-top-4 duration-200">
+                  <div className="flex justify-between items-center border-b border-purple-200 pb-3">
+                    <h4 className="font-black text-purple-950 text-sm sm:text-base flex items-center gap-2">
+                      <UserCheck className="w-5 h-5 text-purple-700" />
+                      <span>إنشاء حساب جديد وتعيين صلاحيات الوصول</span>
+                    </h4>
+                    <button
+                      type="button"
+                      onClick={() => setShowAddUserModal(false)}
+                      className="text-gray-500 hover:text-gray-800 text-xs font-bold px-2 py-1 bg-white rounded-lg border border-gray-200"
+                    >
+                      إغلاق ✕
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
+                    <div>
+                      <label className="text-xs font-bold text-gray-800 block mb-1">اسم الموظف / الحساب *</label>
+                      <input
+                        type="text"
+                        required
+                        value={newAccName}
+                        onChange={(e) => setNewAccName(e.target.value)}
+                        placeholder="مثال: أحمد محمود - مسؤل مبيعات"
+                        className="w-full bg-white border border-purple-200 rounded-xl px-3 py-2 text-xs font-bold focus:ring-2 focus:ring-purple-500 focus:outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="text-xs font-bold text-gray-800 block mb-1">رقم الموبايل *</label>
+                      <input
+                        type="text"
+                        required
+                        value={newAccPhone}
+                        onChange={(e) => setNewAccPhone(e.target.value)}
+                        placeholder="01012345678"
+                        className="w-full bg-white border border-purple-200 rounded-xl px-3 py-2 text-xs font-mono font-bold focus:ring-2 focus:ring-purple-500 focus:outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="text-xs font-bold text-gray-800 block mb-1">البريد الإلكتروني (اختياري)</label>
+                      <input
+                        type="email"
+                        value={newAccEmail}
+                        onChange={(e) => setNewAccEmail(e.target.value)}
+                        placeholder="ahmed@morbido.com"
+                        className="w-full bg-white border border-purple-200 rounded-xl px-3 py-2 text-xs font-mono font-bold focus:ring-2 focus:ring-purple-500 focus:outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="text-xs font-bold text-gray-800 block mb-1">كلمة المرور *</label>
+                      <input
+                        type="password"
+                        required
+                        value={newAccPassword}
+                        onChange={(e) => setNewAccPassword(e.target.value)}
+                        placeholder="كلمة المرور..."
+                        className="w-full bg-white border border-purple-200 rounded-xl px-3 py-2 text-xs font-mono font-bold focus:ring-2 focus:ring-purple-500 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="text-xs font-bold text-gray-800 block mb-1">نوع الدور / الصفة الوظيفية</label>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      {[
+                        { id: 'admin', label: '👑 مدير عام (Admin)', desc: 'وصول كامل لكافة الأقسام' },
+                        { id: 'staff', label: '👔 موظف مبيعات ومخازن', desc: 'حسب الصلاحيات أدناه' },
+                        { id: 'designer', label: '🎨 مصمم الموقع', desc: 'التحكم بالعبارات والهوية' },
+                        { id: 'customer', label: '👤 عميل مسجل', desc: 'متابعة طلبات العميل الشخصية' },
+                      ].map(role => (
+                        <button
+                          key={role.id}
+                          type="button"
+                          onClick={() => setNewAccRole(role.id as any)}
+                          className={`p-3 rounded-xl border text-right transition-all cursor-pointer ${
+                            newAccRole === role.id
+                              ? 'bg-purple-600 text-white border-purple-600 shadow-sm'
+                              : 'bg-white text-gray-800 border-purple-100 hover:bg-purple-50'
+                          }`}
+                        >
+                          <div className="font-extrabold text-xs">{role.label}</div>
+                          <div className={`text-[10px] mt-0.5 ${newAccRole === role.id ? 'text-purple-200' : 'text-gray-500'}`}>
+                            {role.desc}
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Permissions Checklist */}
+                  <div className="bg-white p-4 rounded-xl border border-purple-100 space-y-3">
+                    <h5 className="font-extrabold text-purple-900 text-xs flex items-center gap-1.5">
+                      <Lock className="w-4 h-4 text-purple-600" />
+                      <span>تحديد مهام وصلاحيات الشاشة والتحكم (Permissions Matrix):</span>
+                    </h5>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 text-xs font-bold text-gray-800">
+                      {[
+                        { key: 'canManageProducts', label: '📦 إضافة وتعديل المنتجات والمقاسات' },
+                        { key: 'canManageOrders', label: '🛍️ عرض وتغيير حالة الطلبات الواردة' },
+                        { key: 'canManageLabels', label: '🖨️ طباعة ملصقات الباركود والـ QR' },
+                        { key: 'canManageCoupons', label: '🎟️ إنشاء وإلغاء كوبونات الخصم' },
+                        { key: 'canManageWarranty', label: '🛡️ مراجعة واعتماد الضمان الرقمي' },
+                        { key: 'canManageUsers', label: '👥 إنشاء وتعديل حسابات الموظفين' },
+                        { key: 'canManagePhrases', label: '✍️ تعديل نصوص وعبارات الموقع' },
+                        { key: 'canManageExcel', label: '📊 رفع واستيراد ملفات الإكسل' },
+                      ].map(item => (
+                        <label key={item.key} className="flex items-center gap-2 bg-purple-50/50 p-2.5 rounded-lg border border-purple-100 cursor-pointer hover:bg-purple-50">
+                          <input
+                            type="checkbox"
+                            checked={Boolean((newAccPermissions as any)[item.key])}
+                            onChange={(e) => {
+                              setNewAccPermissions(prev => ({
+                                ...prev,
+                                [item.key]: e.target.checked
+                              }));
+                            }}
+                            className="w-4 h-4 text-purple-600 rounded focus:ring-purple-500 cursor-pointer"
+                          />
+                          <span>{item.label}</span>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="flex justify-end gap-2 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowAddUserModal(false)}
+                      className="bg-gray-200 hover:bg-gray-300 text-gray-800 font-bold text-xs px-4 py-2 rounded-xl transition-all cursor-pointer"
+                    >
+                      إلغاء
+                    </button>
+                    <button
+                      type="submit"
+                      className="bg-purple-700 hover:bg-purple-800 text-white font-black text-xs px-6 py-2.5 rounded-xl shadow-md transition-all active:scale-95 cursor-pointer"
+                    >
+                      تأكيد وحفظ الحساب الجديد 🚀
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {/* Reset Password Modal */}
+              {resetUserPassTarget && (
+                <form onSubmit={handleResetUserPasswordSubmit} className="bg-amber-50 border-2 border-amber-300 rounded-2xl p-5 space-y-4 animate-in fade-in duration-200">
+                  <div className="flex justify-between items-center border-b border-amber-200 pb-2">
+                    <h4 className="font-black text-amber-950 text-sm flex items-center gap-1.5">
+                      <KeyRound className="w-4 h-4 text-amber-700" />
+                      <span>تعيين كلمة مرور جديدة للحساب ({resetUserPassTarget.name})</span>
+                    </h4>
+                    <button
+                      type="button"
+                      onClick={() => setResetUserPassTarget(null)}
+                      className="text-gray-500 hover:text-gray-800 text-xs font-bold"
+                    >
+                      إلغاء ✕
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="text-xs font-bold text-gray-700 block mb-1">كلمة المرور الجديدة</label>
+                      <input
+                        type="password"
+                        required
+                        value={resetUserNewPass}
+                        onChange={(e) => setResetUserNewPass(e.target.value)}
+                        placeholder="أدخل كلمة المرور الجديدة..."
+                        className="w-full bg-white border border-amber-300 rounded-xl px-3 py-2 text-xs font-mono font-bold focus:ring-2 focus:ring-amber-500 focus:outline-none"
+                        autoFocus
+                      />
+                    </div>
+                    <div className="flex items-end">
+                      <button
+                        type="submit"
+                        className="w-full bg-amber-600 hover:bg-amber-700 text-white font-black text-xs py-2.5 rounded-xl shadow transition-all cursor-pointer"
+                      >
+                        حفظ وتغيير كلمة المرور فوراً 🔑
+                      </button>
+                    </div>
+                  </div>
+                </form>
+              )}
+
+              {/* Registered Users Table */}
+              <div className="bg-white rounded-2xl border border-gray-200 p-5 space-y-4 shadow-sm">
+                <div className="flex justify-between items-center border-b border-gray-100 pb-3">
+                  <h4 className="font-extrabold text-charcoal text-sm sm:text-base flex items-center gap-2">
+                    <UserCheck className="w-5 h-5 text-purple-600" />
+                    <span>قائمة الحسابات والموظفين المسجلين بالمنظومة ({usersList.length})</span>
+                  </h4>
+                </div>
+
+                {usersList.length === 0 ? (
+                  <div className="text-center py-12 text-muted-gray border border-dashed border-gray-200 rounded-xl bg-gray-50">
+                    <UserCheck className="w-10 h-10 text-gray-300 mx-auto mb-2" />
+                    <p className="text-sm font-bold">لا يوجد أصل حسابات إضافية مسجلة بالذاكرة المحلية حالياً.</p>
+                    <p className="text-xs text-gray-500 mt-1">اضغط على زر "إضافة حساب جديد" بالأعلى لإنشاء حسابات الموظفين والأدمن.</p>
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto border border-gray-100 rounded-xl">
+                    <table className="w-full text-right text-xs">
+                      <thead>
+                        <tr className="bg-purple-900 text-white font-black">
+                          <th className="p-3">اسم الحساب</th>
+                          <th className="p-3">الموبايل والبريد</th>
+                          <th className="p-3">الصفة / الدور</th>
+                          <th className="p-3">تاريخ التسجيل</th>
+                          <th className="p-3 text-center">التحكم والإجراءات</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-100 font-medium">
+                        {usersList.map((usr, idx) => (
+                          <tr key={usr.id || idx} className="hover:bg-purple-50/40 transition-colors">
+                            <td className="p-3 font-bold text-charcoal">
+                              {usr.name}
+                              {usr.isAdmin && (
+                                <span className="bg-amber-100 text-amber-900 text-[10px] font-black px-2 py-0.5 rounded-full mr-2">
+                                  👑 مدير عام
+                                </span>
+                              )}
+                            </td>
+                            <td className="p-3 font-mono text-gray-700 dir-ltr text-right">
+                              <div>{usr.phone}</div>
+                              <div className="text-[10px] text-gray-400">{usr.email}</div>
+                            </td>
+                            <td className="p-3">
+                              <span className={`px-2 py-0.5 rounded text-[11px] font-bold ${
+                                usr.role === 'admin' ? 'bg-amber-100 text-amber-900' :
+                                usr.role === 'designer' ? 'bg-indigo-100 text-indigo-900' :
+                                usr.role === 'staff' ? 'bg-purple-100 text-purple-900' : 'bg-gray-100 text-gray-800'
+                              }`}>
+                                {usr.role === 'admin' ? '👑 أدمن' :
+                                 usr.role === 'designer' ? '🎨 مصمم' :
+                                 usr.role === 'staff' ? '👔 موظف' : '👤 عميل'}
+                              </span>
+                            </td>
+                            <td className="p-3 text-gray-500 font-mono">{usr.createdAt || 'قديم'}</td>
+                            <td className="p-3 text-center">
+                              <div className="flex items-center justify-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setResetUserPassTarget(usr);
+                                    setResetUserNewPass('');
+                                  }}
+                                  className="bg-amber-100 hover:bg-amber-200 text-amber-900 text-[11px] font-bold px-2.5 py-1 rounded-lg transition-all cursor-pointer"
+                                >
+                                  🔑 تغيير كلمة المرور
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteUserAccount(usr)}
+                                  className="bg-red-50 hover:bg-red-100 text-red-600 text-[11px] font-bold px-2.5 py-1 rounded-lg transition-all cursor-pointer"
+                                >
+                                  🗑️ حذف
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+            </div>
+          )}
+
+        </div>
+
+        {/* Selected Printable Official Tax Invoice Modal */}
+        {selectedInvoiceModalOrder && (
+          <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-[60] flex items-center justify-center p-2 sm:p-4 overflow-y-auto">
+            <div className="bg-white rounded-2xl w-full max-w-3xl shadow-2xl overflow-hidden border border-gray-200 text-right font-sans my-auto animate-in zoom-in-95 duration-200">
+              
+              {/* Modal Top Control Bar (Hidden during window.print()) */}
+              <div className="bg-gray-100 p-3 sm:p-4 border-b border-gray-200 flex justify-between items-center print:hidden">
+                <div className="flex items-center gap-2">
+                  <Receipt className="w-5 h-5 text-[#004D95]" />
+                  <h3 className="font-extrabold text-sm sm:text-base text-charcoal">
+                    معاينة الفاتورة الضريبية المعتمدة (رقم INV-{selectedInvoiceModalOrder.id})
+                  </h3>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handlePrintInvoice}
+                    className="bg-[#004D95] hover:bg-[#00386c] text-white px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all shadow-md cursor-pointer"
+                  >
+                    <Printer className="w-4 h-4" />
+                    <span>طباعة الفاتورة الفورية</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setSelectedInvoiceModalOrder(null)}
+                    className="p-1.5 rounded-full hover:bg-gray-200 text-gray-500 transition-colors cursor-pointer"
+                  >
+                    <X className="w-6 h-6" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Printable Invoice Container Sheet */}
+              <div id="printable-invoice" className="p-6 sm:p-8 bg-white space-y-6 text-charcoal text-xs sm:text-sm">
+                
+                {/* Official Letterhead Header */}
+                <div className="border-b-2 border-[#004D95] pb-4 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2">
+                      <span className="text-2xl font-black text-[#004D95] tracking-tight">موربيدو Morbido</span>
+                      <span className="bg-[#004D95]/10 text-[#004D95] text-[10px] font-bold px-2 py-0.5 rounded-full border border-[#004D95]/20">
+                        علامة تجارية مسجلة
+                      </span>
+                    </div>
+                    <p className="text-xs font-bold text-gray-700">شركة مصانع موربيدو لصناعة المراتب والمفروشات الطبية</p>
+                    <p className="text-[11px] text-gray-500 font-mono">الرقم الضريبي الموحد: 525-965-122 | السجل التجاري: 18452</p>
+                    <p className="text-[11px] text-gray-500">المركز الرئيسي والمصنع: دمنهور - البحيرة | خدمة العملاء: 01228495250</p>
+                  </div>
+
+                  <div className="bg-gray-50 p-3 rounded-xl border border-gray-200 text-left font-mono space-y-1 min-w-[180px]">
+                    <div className="text-xs font-black text-[#004D95]">فاتورة مبيعات ضريبية</div>
+                    <div className="text-[11px] font-bold text-gray-800">رقم الفاتورة: INV-{selectedInvoiceModalOrder.id}</div>
+                    <div className="text-[10px] text-gray-500">
+                      التاريخ: {selectedInvoiceModalOrder.createdAt ? new Date(selectedInvoiceModalOrder.createdAt).toLocaleDateString('ar-EG') : new Date().toLocaleDateString('ar-EG')}
+                    </div>
+                    <div className="text-[10px] font-bold text-emerald-700">
+                      حالة الدفع: {selectedInvoiceModalOrder.paymentStatus === 'paid' ? '✅ مسدد بالكامل' : '⏳ دفع عند الاستلام'}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Bill To Customer Section */}
+                <div className="bg-gray-50/80 p-4 rounded-xl border border-gray-200 grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <span className="text-[10px] font-bold text-gray-400 block mb-0.5">بيانات العميل المشتري:</span>
+                    <p className="font-black text-sm text-charcoal">{selectedInvoiceModalOrder.customerName}</p>
+                    <p className="font-mono font-bold text-[#004D95] mt-0.5 dir-ltr text-right">📞 {selectedInvoiceModalOrder.phone}</p>
+                  </div>
+
+                  <div>
+                    <span className="text-[10px] font-bold text-gray-400 block mb-0.5">عنوان وشحن الطلب:</span>
+                    <p className="font-bold text-gray-800">{selectedInvoiceModalOrder.city}</p>
+                    <p className="text-xs text-gray-600">{selectedInvoiceModalOrder.address}</p>
+                  </div>
+                </div>
+
+                {/* Items Table with Sizes */}
+                <div className="space-y-2">
+                  <h4 className="font-black text-xs text-gray-800">بيانات الأصناف والمقاسات المطلوبة:</h4>
+                  <div className="border border-gray-200 rounded-xl overflow-hidden">
+                    <table className="w-full text-right border-collapse">
+                      <thead>
+                        <tr className="bg-[#004D95] text-white text-[11px] font-bold">
+                          <th className="p-2.5">م</th>
+                          <th className="p-2.5">اسم المنتج</th>
+                          <th className="p-2.5">المقاس المطلوبة / التعديل الخاص</th>
+                          <th className="p-2.5 text-center">الكمية</th>
+                          <th className="p-2.5 text-left">سعر الفئة</th>
+                          <th className="p-2.5 text-left">الإجمالي</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-200 text-xs font-medium">
+                        {selectedInvoiceModalOrder.items && selectedInvoiceModalOrder.items.map((item: any, idx: number) => (
+                          <tr key={idx} className="hover:bg-gray-50">
+                            <td className="p-2.5 font-mono text-gray-400">{idx + 1}</td>
+                            <td className="p-2.5 font-bold text-charcoal">{item.product?.name}</td>
+                            <td className="p-2.5">
+                              {item.selectedSize ? (
+                                item.selectedSize.includes('تفصيل') || item.selectedSize.includes('خاص') ? (
+                                  <span className="bg-amber-100 text-amber-900 border border-amber-300 font-bold px-2 py-0.5 rounded text-[11px]">
+                                    📐 {item.selectedSize}
+                                  </span>
+                                ) : (
+                                  <span className="bg-primary/10 text-primary font-bold px-2 py-0.5 rounded text-[11px]">
+                                    📏 مقاس: {item.selectedSize}
+                                  </span>
+                                )
+                              ) : (
+                                <span className="text-gray-400 text-[10px]">قياسي / موحد</span>
+                              )}
+                            </td>
+                            <td className="p-2.5 text-center font-mono font-bold">{item.quantity}</td>
+                            <td className="p-2.5 text-left font-mono">{(item.product?.price || 0).toLocaleString('ar-EG')} ج.م</td>
+                            <td className="p-2.5 text-left font-mono font-bold text-primary">
+                              {((item.product?.price || 0) * item.quantity).toLocaleString('ar-EG')} ج.م
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                {/* Financial Totals Calculation Box */}
+                <div className="flex flex-col sm:flex-row justify-between items-end gap-4 pt-2">
+                  <div className="bg-emerald-50/80 p-3 rounded-xl border border-emerald-200 space-y-1 text-xs max-w-xs w-full">
+                    <div className="flex items-center gap-1.5 text-emerald-900 font-black">
+                      <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                      <span>الكفالة والضمان المعتمد:</span>
+                    </div>
+                    <p className="text-[11px] text-emerald-800 leading-relaxed font-medium">
+                      هذه الفاتورة الرسمية تُعتبر مستند ضمان معتمد لمدة <strong>١٠ سنوات كاملة</strong> من تاريخ الإصدار ضد هبوط الشاسيه وعيوب التصنيع.
+                    </p>
+                  </div>
+
+                  <div className="bg-gray-50 p-4 rounded-xl border border-gray-200 space-y-2 w-full sm:w-64 font-mono text-xs">
+                    <div className="flex justify-between text-gray-600">
+                      <span>إجمالي المشتريات:</span>
+                      <span>{(selectedInvoiceModalOrder.total || 0).toLocaleString('ar-EG')} ج.م</span>
+                    </div>
+                    <div className="flex justify-between text-gray-600">
+                      <span>مصاريف الشحن والتسليم:</span>
+                      <span className="text-emerald-600 font-bold">مجاني</span>
+                    </div>
+                    <div className="border-t border-gray-200 pt-2 flex justify-between font-black text-sm text-[#004D95]">
+                      <span>الصافي النهائي:</span>
+                      <span>{(selectedInvoiceModalOrder.total || 0).toLocaleString('ar-EG')} ج.م</span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Footer Official Seal & Notes */}
+                <div className="border-t border-gray-200 pt-4 flex flex-col sm:flex-row justify-between items-center text-[10px] text-gray-500 gap-2">
+                  <div>
+                    <p className="font-bold text-gray-700">شكراً لاختياركم منتجات موربيدو Morbido لراحة نومكم</p>
+                    <p>موقعنا الرسمي: www.morbido-eg.com | المركز الرئيسي: دمنهور - البحيرة</p>
+                  </div>
+
+                  <div className="border border-dashed border-[#004D95]/40 rounded-xl p-2 px-4 text-center bg-blue-50/50">
+                    <span className="block font-black text-[#004D95] text-xs">ختم واعتماد مصانع موربيدo</span>
+                    <span className="text-[9px] text-gray-400 font-mono">فاتورة إلكترونية معتمدة تلقائياً</span>
+                  </div>
+                </div>
+
+              </div>
+
+            </div>
+          </div>
+        )}
+
+        {/* CLEAR SITE DATA MODAL WITH PASSCODE LOCK 123456 */}
+        {showClearDataModal && (
+          <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-[9999] flex items-center justify-center p-4 text-right animate-in fade-in duration-200 dir-rtl">
+            <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-red-200 space-y-5 relative overflow-hidden">
+              {/* Top Bar */}
+              <div className="flex items-center justify-between border-b border-gray-100 pb-4">
+                <div className="flex items-center gap-2">
+                  <div className="bg-red-100 p-2.5 rounded-2xl text-red-600">
+                    <Trash2 className="w-6 h-6" />
+                  </div>
+                  <div>
+                    <h3 className="font-black text-charcoal text-base">مسح بيانات الموقع (المنتجات فقط)</h3>
+                    <p className="text-[11px] text-gray-500">منطقة الأمان والحذف النهائي</p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowClearDataModal(false)}
+                  className="text-gray-400 hover:text-gray-600 p-1.5 rounded-full hover:bg-gray-100 transition-all cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* Notice Box */}
+              <div className="bg-red-50 border border-red-200 rounded-2xl p-4 text-red-900 text-xs space-y-2">
+                <div className="flex items-center gap-1.5 font-black text-red-700">
+                  <AlertTriangle className="w-4 h-4 shrink-0 text-red-600" />
+                  <span>تنبيه هائم ومباشر:</span>
+                </div>
+                <p className="leading-relaxed text-red-800 font-medium">
+                  هذه العملية ستؤدي إلى <strong>مسح وحذف جميع المنتجات المعروضة في المتجر فقط</strong>، ولن تؤثر على الطلبات أو الفواتير أو العروض.
+                </p>
+              </div>
+
+              {/* Passcode Form */}
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (clearDataPasscode === '123456') {
+                    onUpdateProducts([]);
+                    setShowClearDataModal(false);
+                    setClearDataPasscode('');
+                    setClearDataError('');
+                    triggerToast('🗑️ تم مسح كافة منتجات الموقع بنجاح!');
+                  } else {
+                    setClearDataError('❌ رمز الأمان غير صحيح! يرجى كتابة الرمز 123456 للتمكن من المسح.');
+                  }
+                }}
+                className="space-y-4"
+              >
+                <div>
+                  <label className="text-xs font-black text-gray-700 block mb-1.5">
+                    أدخل رمز قفل الأمان لمسح المنتجات:
+                  </label>
+                  <div className="relative">
+                    <Lock className="w-4 h-4 text-gray-400 absolute right-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="password"
+                      autoFocus
+                      required
+                      value={clearDataPasscode}
+                      onChange={(e) => {
+                        setClearDataPasscode(e.target.value);
+                        setClearDataError('');
+                      }}
+                      placeholder="أدخل رمز الأمان 123456"
+                      className="w-full bg-gray-50 border border-gray-300 rounded-xl pr-10 pl-4 py-3 text-xs font-mono font-bold text-right focus:ring-2 focus:ring-red-500 focus:outline-none focus:bg-white"
+                    />
+                  </div>
+                  {clearDataError && (
+                    <p className="text-[11px] font-bold text-red-600 mt-2 flex items-center gap-1.5 justify-start">
+                      <AlertCircle className="w-4 h-4 shrink-0" />
+                      <span>{clearDataError}</span>
+                    </p>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowClearDataModal(false)}
+                    className="flex-1 bg-gray-100 hover:bg-gray-200 text-gray-700 py-3 rounded-xl font-bold text-xs transition-all cursor-pointer"
+                  >
+                    إلغاء الأمر
+                  </button>
+                  <button
+                    type="submit"
+                    className="flex-1 bg-red-600 hover:bg-red-700 text-white py-3 rounded-xl font-black text-xs shadow-md shadow-red-600/20 transition-all active:scale-95 flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                    <span>تأكيد مسح المنتجات</span>
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+      </div>
+    </div>
+  );
+}
