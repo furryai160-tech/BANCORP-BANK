@@ -51,7 +51,9 @@ export default function Header({
   const [showSearch, setShowSearch] = useState(false);
   const [showUserDropdown, setShowUserDropdown] = useState(false);
 
-  const topBannerText = sitePhrases?.top_delivery_banner || '🚚 التوصيل مجاني بالكامل والدفع بعد ما تستلم وتجرب!';
+  const topBannerText = sitePhrases?.top_delivery_banner !== undefined ? sitePhrases.top_delivery_banner : '🚚 التوصيل مجاني بالكامل والدفع بعد ما تستلم وتجرب!';
+  const topBannerEnabled = sitePhrases?.top_delivery_banner_enabled !== 'false';
+  const topBannerBadge = sitePhrases?.top_delivery_banner_badge || 'مفاجأة';
   const topPhone = sitePhrases?.contact_phone || '01034462884';
 
   const handleNavClick = (catId: string) => {
@@ -72,22 +74,26 @@ export default function Header({
   return (
     <header className="bg-white sticky top-0 z-50 border-b border-border-light shadow-sm transition-all" dir="rtl">
       {/* Super Simple Top Announcement Bar */}
-      <div className="bg-[#004D95] text-white py-1.5 px-4 text-xs sm:text-sm font-bold flex justify-between items-center gap-2 border-b border-[#003C75]">
-        <div className="flex items-center gap-2 mx-auto sm:mx-0">
-          <span className="inline-flex bg-[#49B2A4] text-white text-[10px] px-1.5 py-0.5 rounded uppercase font-black animate-pulse">مفاجأة</span>
-          <span className="text-center sm:text-right">{topBannerText}</span>
+      {topBannerEnabled && topBannerText && topBannerText.trim() !== '' && (
+        <div className="bg-[#004D95] text-white py-1.5 px-4 text-xs sm:text-sm font-bold flex justify-between items-center gap-2 border-b border-[#003C75]">
+          <div className="flex items-center gap-2 mx-auto sm:mx-0">
+            {topBannerBadge.trim() !== '' && (
+              <span className="inline-flex bg-[#49B2A4] text-white text-[10px] px-1.5 py-0.5 rounded uppercase font-black animate-pulse">{topBannerBadge}</span>
+            )}
+            <span className="text-center sm:text-right">{topBannerText}</span>
+          </div>
+          <div className="hidden sm:flex items-center gap-4">
+            <a href={`tel:${topPhone}`} className="flex items-center gap-1 hover:text-[#49B2A4] transition-colors bg-white/10 px-2 py-0.5 rounded">
+              <Phone className="w-3.5 h-3.5 text-[#49B2A4]" />
+              <span>اتصل بنا هاتفياً: {topPhone}</span>
+            </a>
+            <a href={`https://wa.me/2${topPhone}`} target="_blank" rel="noopener noreferrer" className="flex items-center gap-1 hover:text-[#49B2A4] transition-colors bg-white/10 px-2 py-0.5 rounded">
+              <MessageSquare className="w-3.5 h-3.5 text-[#49B2A4]" />
+              <span>واتساب سريع: {topPhone}</span>
+            </a>
+          </div>
         </div>
-        <div className="hidden sm:flex items-center gap-4">
-          <a href={`tel:${topPhone}`} className="flex items-center gap-1 hover:text-[#49B2A4] transition-colors bg-white/10 px-2 py-0.5 rounded">
-            <Phone className="w-3.5 h-3.5 text-[#49B2A4]" />
-            <span>اتصل بنا هاتفياً: {topPhone}</span>
-          </a>
-          <a href={`https://wa.me/2${topPhone}`} target="_blank" rel="noopener noreferrer" className="flex items-center gap-1 hover:text-[#49B2A4] transition-colors bg-white/10 px-2 py-0.5 rounded">
-            <MessageSquare className="w-3.5 h-3.5 text-[#49B2A4]" />
-            <span>واتساب سريع: {topPhone}</span>
-          </a>
-        </div>
-      </div>
+      )}
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 md:h-20 flex justify-between items-center">
         

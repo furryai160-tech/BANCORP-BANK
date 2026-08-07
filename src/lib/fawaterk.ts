@@ -20,7 +20,6 @@ export async function generateFawaterkInvoice(order: Order, totalAmount: number)
   }];
 
   const payload = {
-    payment_method_id: 2,
     cartTotal: totalNum,
     currency: "EGP",
     customer: {
@@ -40,7 +39,7 @@ export async function generateFawaterkInvoice(order: Order, totalAmount: number)
 
   // 1. Try local server proxy first
   try {
-    const response = await fetch('/api/fawaterk/create-invoice', {
+    const response = await fetch(`${window.location.origin}/api/fawaterk/create-invoice`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({

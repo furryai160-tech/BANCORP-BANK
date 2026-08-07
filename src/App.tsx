@@ -726,6 +726,7 @@ export default function App() {
         onOpenProfile={() => setIsProfileOpen(true)}
         mobileMenuOpen={mobileMenuOpen}
         setMobileMenuOpen={setMobileMenuOpen}
+        sitePhrases={sitePhrases}
       />
 
       {/* Main Container */}
@@ -1420,7 +1421,7 @@ export default function App() {
       )}
 
       {/* AI Chatbot */}
-      <AIChatbot products={products} sitePhrases={sitePhrases} />
+      <AIChatbot />
 
       {/* PWA Mobile App Install Prompt Banner */}
       <PWAInstallPrompt />

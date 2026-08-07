@@ -174,7 +174,6 @@ app.post("/api/fawaterk/create-invoice", async (req, res) => {
     }
 
     const payload = {
-      payment_method_id: 2, // 2 = Visa/Mastercard, 3 = Meeza, etc.
       cartTotal: totalNum,
       currency: "EGP",
       customer: {

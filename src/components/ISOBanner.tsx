@@ -1,7 +1,5 @@
 import React from 'react';
 import { Award, ShieldCheck, CheckCircle2, FileCheck, Truck } from 'lucide-react';
-// @ts-ignore
-import isoBadgeImg from '../assets/images/iso_gold_seal_1785541198857.jpg';
 
 interface ISOBannerProps {
   onOpenWarranty?: () => void;
@@ -69,7 +67,7 @@ export default function ISOBanner({ onOpenWarranty, sitePhrases }: ISOBannerProp
           <div className="relative shrink-0 flex flex-col items-center justify-center">
             <div className="w-28 h-28 sm:w-36 sm:h-36 rounded-full bg-gradient-to-b from-amber-300/30 via-[#004D95]/40 to-amber-500/10 p-1.5 border-2 border-amber-400/50 shadow-xl flex items-center justify-center relative">
               <img 
-                src={isoBadgeImg} 
+                src="https://i.ibb.co/DDBHYDtn/iso-9001-badge.png" 
                 alt="ISO 9001 Certified Quality Badge" 
                 className="w-full h-full object-cover rounded-full border border-amber-400/30 shadow-inner"
                 referrerPolicy="no-referrer"

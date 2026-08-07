@@ -147,20 +147,8 @@ export default function OrderConfirmationModal({
       createdAt: new Date().toLocaleDateString('ar-EG'),
     };
 
-    // Save to Supabase
+    // Save to Supabase FIRST (always save the order regardless of payment outcome)
     await saveOrderToDatabase(newOrder, method, isPaid ? 'paid' : 'pending');
-
-    if (method === 'fawaiterk') {
-      try {
-        const paymentUrl = await generateFawaterkInvoice(newOrder, total);
-        if (paymentUrl) {
-          setFawaterkPaymentUrl(paymentUrl);
-          window.open(paymentUrl, '_blank');
-        }
-      } catch (err) {
-        console.error('Error generating Fawaterk payment URL:', err);
-      }
-    }
 
     // Trigger Authorized In-App & Browser Notification
     triggerAppNotification({
@@ -176,6 +164,7 @@ export default function OrderConfirmationModal({
       console.error('Failed to trigger Telegram notification:', err);
     }
 
+    // Set submitted order state FIRST so the receipt shows even if payment fails
     setSubmittedOrder(newOrder);
     if (newOrder.items && newOrder.items.length > 0) {
       setSelectedProductReview(newOrder.items[0].product.name);
@@ -185,6 +174,26 @@ export default function OrderConfirmationModal({
     onOrderSuccess(newOrder);
     onClearCart();
     setError('');
+
+    // Handle Fawaterk payment AFTER order is saved and receipt is shown
+    if (method === 'fawaiterk') {
+      try {
+        const paymentUrl = await generateFawaterkInvoice(newOrder, total);
+        if (paymentUrl) {
+          setFawaterkPaymentUrl(paymentUrl);
+          localStorage.setItem(`morbido_payment_${newOrder.id}`, paymentUrl);
+          // Auto-open payment page after a short delay
+          setTimeout(() => {
+            window.open(paymentUrl, '_blank', 'width=800,height=600');
+          }, 1500);
+        } else {
+          setError('تم حفظ طلبك بنجاح! لكن تعذر إنشاء رابط الدفع حالياً. يمكنك إعادة المحاولة من زر "إعادة محاولة الدفع" أدناه.');
+        }
+      } catch (err) {
+        console.error('Error generating Fawaterk payment URL:', err);
+        setError('تم حفظ طلبك بنجاح! لكن حدثت مشكلة مؤقتة في فتح صفحة الدفع. يمكنك إعادة المحاولة من زر "إعادة محاولة الدفع" أدناه.');
+      }
+    }
   };
 
   const handleReviewSubmit = (e: React.FormEvent) => {
@@ -201,8 +210,7 @@ export default function OrderConfirmationModal({
     }
   };
 
-  const handleSubmitOrder = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSubmitOrder = async () => {
     if (!formData.customerName || !formData.phone || !formData.address) {
       setError('يرجى ملء جميع الحقول الإلزامية لتأكيد الطلب.');
       return;
@@ -340,13 +348,13 @@ export default function OrderConfirmationModal({
                                 const url = await generateFawaterkInvoice(submittedOrder, submittedOrder.total);
                                 if (url) {
                                   setFawaterkPaymentUrl(url);
-                                  window.open(url, '_blank');
+                                  window.open(url, '_blank', 'width=800,height=600');
                                 }
                               }
                             }}
                             className="text-[11px] text-[#004D95] underline font-bold hover:text-black cursor-pointer"
                           >
-                            اضغط هنا لإعادة محاولة فتح صفحة الدفع مباشرة
+                            اضغط هنا لفتح صفحة الدفع
                           </button>
                         </div>
                       )}
@@ -541,7 +549,7 @@ export default function OrderConfirmationModal({
             <div className="grid grid-cols-1 md:grid-cols-5 gap-6">
               
               {/* Form Col (3/5) */}
-              <form onSubmit={handleSubmitOrder} className="md:col-span-3 space-y-4">
+              <div className="md:col-span-3 space-y-4">
                 <h3 className="text-base font-bold text-charcoal pb-2 border-b border-border-light flex items-center gap-2">
                   <Truck className="w-5 h-5 text-primary" />
                   بيانات التوصيل والشحن
@@ -669,10 +677,12 @@ export default function OrderConfirmationModal({
 
                 <div className="flex gap-2 pt-4">
                   <button
-                    type="submit"
-                    className="flex-1 bg-primary hover:bg-primary-hover text-white py-3 rounded-lg font-bold text-xs sm:text-sm shadow-md transition-all active:scale-95 cursor-pointer"
+                    type="button"
+                    onClick={handleSubmitOrder}
+                    disabled={isSubmitting}
+                    className="flex-1 bg-primary hover:bg-primary-hover text-white py-3 rounded-lg font-bold text-xs sm:text-sm shadow-md transition-all active:scale-95 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   >
-                    {paymentMethod === 'fawaiterk' ? 'الانتقال لبوابة فواتيرك للدفع' : 'تأكيد الطلب والشحن الآن'}
+                    {isSubmitting ? 'جاري المعالجة...' : (paymentMethod === 'fawaiterk' ? 'الانتقال لبوابة فواتيرك للدفع' : 'تأكيد الطلب والشحن الآن')}
                   </button>
                   <button
                     type="button"
@@ -683,7 +693,7 @@ export default function OrderConfirmationModal({
                   </button>
                 </div>
 
-              </form>
+              </div>
 
               {/* Cart Summary Col (2/5) */}
               <div className="md:col-span-2 space-y-4 bg-gray-50 p-4 rounded-xl border border-border-light h-fit text-right">

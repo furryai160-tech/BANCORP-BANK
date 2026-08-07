@@ -36,14 +36,28 @@ function getEmailFromPhoneOrEmail(input: string): string {
 export async function signUpUser(emailOrPhone: string, password: string, name: string, phone: string): Promise<{ user: AppUser | null; error: string | null }> {
   const resolvedEmail = getEmailFromPhoneOrEmail(emailOrPhone);
 
-  const { data: existingUser } = await supabase
-    .from('users')
-    .select('id')
-    .or(`email.eq.${resolvedEmail},phone.eq.${phone}`)
-    .single();
-
-  if (existingUser) {
+  // Check local storage first for existing user (faster and more reliable)
+  const mockUsers = JSON.parse(localStorage.getItem('morbido_users') || '[]');
+  const alreadyExistsLocal = mockUsers.some((u: any) => u.email === resolvedEmail || u.phone === phone);
+  if (alreadyExistsLocal) {
     return { user: null, error: 'رقم الموبايل أو البريد الإلكتروني مسجل بالفعل!' };
+  }
+
+  // Also check Supabase if configured
+  if (isSupabaseConfigured) {
+    try {
+      const { data: existingUser } = await supabase
+        .from('users')
+        .select('id')
+        .or(`email.eq.${resolvedEmail},phone.eq.${phone}`)
+        .maybeSingle();
+
+      if (existingUser) {
+        return { user: null, error: 'رقم الموبايل أو البريد الإلكتروني مسجل بالفعل!' };
+      }
+    } catch (err) {
+      console.warn('Supabase check existing user failed:', err);
+    }
   }
 
   const newUser: AppUser = {
@@ -54,17 +68,22 @@ export async function signUpUser(emailOrPhone: string, password: string, name: s
     createdAt: new Date().toISOString(),
   };
 
-  const { error } = await supabase
-    .from('users')
-    .insert([newUser]);
+  // Try to save to Supabase but don't fail if it doesn't work
+  if (isSupabaseConfigured) {
+    try {
+      const { error } = await supabase
+        .from('users')
+        .upsert([newUser], { onConflict: 'id' });
 
-  if (error) {
-    console.error('Error signing up user:', error);
-    return { user: null, error: 'حدث خطأ أثناء التسجيل.' };
+      if (error) {
+        console.warn('Supabase signup warning:', error.message);
+      }
+    } catch (err) {
+      console.warn('Supabase signup error:', err);
+    }
   }
 
-  // Also store password locally for legacy support in this mock, ideally use Supabase Auth
-  const mockUsers = JSON.parse(localStorage.getItem('morbido_users') || '[]');
+  // Always store locally for reliability
   mockUsers.push({ ...newUser, password });
   localStorage.setItem('morbido_users', JSON.stringify(mockUsers));
   localStorage.setItem('morbido_current_user', JSON.stringify(newUser));
@@ -307,13 +326,14 @@ export async function saveOrderToDatabase(order: Order, paymentMethod: 'cod' | '
 
     // Local storage cache
     const localOrders = JSON.parse(localStorage.getItem('morbido_orders') || '[]');
-    localOrders.push({
+    const filteredOrders = localOrders.filter((item: any) => item.id !== order.id);
+    filteredOrders.unshift({
       ...order,
       paymentMethod,
       paymentStatus,
       created_at: new Date().toISOString(),
     });
-    localStorage.setItem('morbido_orders', JSON.stringify(localOrders));
+    localStorage.setItem('morbido_orders', JSON.stringify(filteredOrders));
 
   } catch (err) {
     console.error("Error saving order to Supabase:", err);
@@ -324,7 +344,29 @@ export async function getOrdersFromDatabase(): Promise<any[]> {
   try {
     const { data } = await supabase.from('orders').select('*').order('created_at', { ascending: false });
     if (data && data.length > 0) {
-      return data.map(o => ({
+      const localOrders = JSON.parse(localStorage.getItem('morbido_orders') || '[]');
+
+      return data.map(o => {
+        const localOrder = localOrders.find((item: any) => item.id === o.id);
+
+        const normalizedOrder = {
+          id: o.id,
+          customerName: o.customer_name,
+          phone: o.phone,
+          city: o.city,
+          address: o.address,
+          items: o.items,
+          total: o.total,
+          status: o.status || localOrder?.status || 'pending',
+          paymentMethod: o.payment_method,
+          paymentStatus: o.payment_status,
+          createdAt: o.created_at ? new Date(o.created_at).toLocaleDateString('ar-EG') : '',
+        };
+
+        return normalizedOrder;
+      });
+
+      localStorage.setItem('morbido_orders', JSON.stringify(data.map(o => ({
         id: o.id,
         customerName: o.customer_name,
         phone: o.phone,
@@ -332,11 +374,11 @@ export async function getOrdersFromDatabase(): Promise<any[]> {
         address: o.address,
         items: o.items,
         total: o.total,
-        status: o.status,
+        status: o.status || 'pending',
         paymentMethod: o.payment_method,
         paymentStatus: o.payment_status,
-        createdAt: o.created_at ? new Date(o.created_at).toLocaleDateString('ar-EG') : '',
-      }));
+        created_at: o.created_at,
+      }))));
     }
   } catch (err) {
     console.error("Error fetching orders from Supabase:", err);
@@ -347,7 +389,15 @@ export async function getOrdersFromDatabase(): Promise<any[]> {
 
 export async function updateOrderStatusInSupabase(orderId: string, status: string) {
   try {
-    await supabase.from('orders').update({ status }).eq('id', orderId);
+    const localOrders = JSON.parse(localStorage.getItem('morbido_orders') || '[]');
+    const updatedLocal = localOrders.map((item: any) => item.id === orderId ? { ...item, status } : item);
+    localStorage.setItem('morbido_orders', JSON.stringify(updatedLocal));
+
+    const { error } = await supabase.from('orders').update({ status }).eq('id', orderId);
+
+    if (error) {
+      console.warn('Supabase order status update failed, local cache preserved:', error.message);
+    }
   } catch (err) {
     console.error("Error updating order status in Supabase:", err);
   }

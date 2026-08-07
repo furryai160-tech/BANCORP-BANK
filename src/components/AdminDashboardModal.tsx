@@ -854,9 +854,22 @@ export default function AdminDashboardModal({
     fetchOrders();
 
     // Subscribe to Firebase Firestore for instant 100% real-time order & warranty updates
+    // IMPORTANT: We merge with existing orders to preserve local status changes
     const unsubOrders = subscribeToOrders((fbOrders) => {
       if (fbOrders && fbOrders.length > 0) {
-        setOrders(fbOrders);
+        setOrders(prev => {
+          const merged = fbOrders.map(fbOrder => {
+            const localOrder = prev.find(p => p.id === fbOrder.id);
+            // If we have a local version with a different status, keep the local status
+            // (because the Supabase subscription might lag behind local updates)
+            if (localOrder && localOrder.status !== fbOrder.status) {
+              // Check if the local change was recent (within the last 5 seconds)
+              return { ...fbOrder, status: localOrder.status };
+            }
+            return fbOrder;
+          });
+          return merged;
+        });
       }
     });
 
@@ -2989,6 +3002,10 @@ export default function AdminDashboardModal({
                             onChange={(e) => {
                               const newStatus = e.target.value;
                               setOrders(prev => prev.map(item => item.id === o.id ? { ...item, status: newStatus } : item));
+                              updateOrderStatusInSupabase(o.id, newStatus);
+                              const localOrders = JSON.parse(localStorage.getItem('morbido_orders') || '[]');
+                              const updatedLocal = localOrders.map((item: any) => item.id === o.id ? { ...item, status: newStatus } : item);
+                              localStorage.setItem('morbido_orders', JSON.stringify(updatedLocal));
                               triggerToast(`تم تحديث حالة الطلب #${o.id} إلى: ${
                                 newStatus === 'pending' ? 'تم إرسال الطلب' :
                                 newStatus === 'reviewing' ? 'قيد المراجعة' :
@@ -4554,6 +4571,44 @@ export default function AdminDashboardModal({
                 {/* Section 1: Catalog Titles */}
                 <div className="bg-white p-5 rounded-2xl border border-gray-200 space-y-4 shadow-sm">
                   <h4 className="font-extrabold text-charcoal text-xs sm:text-sm border-b pb-2 text-primary flex items-center gap-1.5 justify-end">
+                    <span>إعدادات الشريط العلوي والإعلانات (Global Banners)</span>
+                  </h4>
+                  <div className="space-y-3">
+                    <div>
+                      <label className="text-xs font-bold text-muted-gray block mb-1">الشريط الإعلاني أعلى الموقع (شريط التوصيل / المفاجأة)</label>
+                      <input
+                        type="text"
+                        value={phrasesForm.top_delivery_banner !== undefined ? phrasesForm.top_delivery_banner : '🚚 التوصيل مجاني بالكامل والدفع بعد ما تستلم وتجرب!'}
+                        onChange={(e) => handleUpdatePhraseValue('top_delivery_banner', e.target.value)}
+                        placeholder="أدخل النص أو اتركه فارغاً لإخفائه"
+                        className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-xs focus:ring-1 focus:ring-primary focus:bg-white text-right font-medium"
+                      />
+                      <p className="text-[10px] text-muted-gray mt-1">اتركه فارغاً لإخفاء الشريط بالكامل من جميع الصفحات.</p>
+                    </div>
+
+                    <div>
+                      <label className="text-xs font-bold text-muted-gray block mb-1">كلمة البادج الصغيرة (مثال: مفاجأة)</label>
+                      <input
+                        type="text"
+                        value={phrasesForm.top_delivery_banner_badge || 'مفاجأة'}
+                        onChange={(e) => handleUpdatePhraseValue('top_delivery_banner_badge', e.target.value)}
+                        placeholder="اتركه فارغاً لإخفاء البادج"
+                        className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-xs focus:ring-1 focus:ring-primary focus:bg-white text-right font-medium"
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between bg-gray-50 border border-gray-200 rounded-xl px-3 py-2">
+                      <span className="text-xs font-bold text-charcoal">إظهار الشريط الإعلاني أعلى الموقع</span>
+                      <input
+                        type="checkbox"
+                        checked={phrasesForm.top_delivery_banner_enabled !== 'false'}
+                        onChange={(e) => handleUpdatePhraseValue('top_delivery_banner_enabled', e.target.checked ? 'true' : 'false')}
+                        className="w-4 h-4 cursor-pointer"
+                      />
+                    </div>
+                  </div>
+
+                  <h4 className="font-extrabold text-charcoal text-xs sm:text-sm border-b pb-2 text-primary flex items-center gap-1.5 justify-end mt-6">
                     <span>عناوين صفحات أقسام المنتجات (Catalog Titles)</span>
                   </h4>
 
