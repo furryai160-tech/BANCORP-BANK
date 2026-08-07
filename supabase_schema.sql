@@ -73,3 +73,73 @@ alter publication supabase_realtime add table orders;
 alter publication supabase_realtime add table warranties;
 alter publication supabase_realtime add table store_data;
 alter publication supabase_realtime add table notifications;
+
+-- ============================================================
+-- ROW LEVEL SECURITY (RLS) POLICIES
+-- ============================================================
+-- IMPORTANT: Without these policies, Supabase blocks ALL reads/writes
+-- via the anon key. This is why products uploaded by the admin appear
+-- only locally and do NOT show for other visitors.
+
+-- Enable RLS on all tables
+ALTER TABLE orders ENABLE ROW LEVEL SECURITY;
+ALTER TABLE warranties ENABLE ROW LEVEL SECURITY;
+ALTER TABLE users ENABLE ROW LEVEL SECURITY;
+ALTER TABLE store_data ENABLE ROW LEVEL SECURITY;
+ALTER TABLE notifications ENABLE ROW LEVEL SECURITY;
+
+-- store_data: Allow full public read/write.
+-- This table stores public store content (products, phrases, shipping, categories, coupons).
+CREATE POLICY "store_data_public_all"
+  ON store_data FOR ALL
+  USING (true)
+  WITH CHECK (true);
+
+-- orders: Allow public read/insert (customers can place orders).
+-- Update allowed so admin dashboard can change order status.
+CREATE POLICY "orders_public_select"
+  ON orders FOR SELECT
+  USING (true);
+
+CREATE POLICY "orders_public_insert"
+  ON orders FOR INSERT
+  WITH CHECK (true);
+
+CREATE POLICY "orders_public_update"
+  ON orders FOR UPDATE
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "orders_public_delete"
+  ON orders FOR DELETE
+  USING (true);
+
+-- warranties: Allow public read/insert (customers can register warranties).
+CREATE POLICY "warranties_public_all"
+  ON warranties FOR ALL
+  USING (true)
+  WITH CHECK (true);
+
+-- users: Allow public read/insert/update so signup and profile updates work.
+CREATE POLICY "users_public_select"
+  ON users FOR SELECT
+  USING (true);
+
+CREATE POLICY "users_public_insert"
+  ON users FOR INSERT
+  WITH CHECK (true);
+
+CREATE POLICY "users_public_update"
+  ON users FOR UPDATE
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "users_public_delete"
+  ON users FOR DELETE
+  USING (true);
+
+-- notifications: Allow public read/insert.
+CREATE POLICY "notifications_public_all"
+  ON notifications FOR ALL
+  USING (true)
+  WITH CHECK (true);

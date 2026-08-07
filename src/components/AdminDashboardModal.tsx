@@ -91,11 +91,47 @@ function parseSizesAndPrices(sizesStr: string): { size: string; price: number; o
 function matchCategory(catStr: string): 'mattresses' | 'pillows' | 'bedding' | 'best-sellers' {
   if (!catStr) return 'mattresses';
   const s = catStr.trim().toLowerCase();
-  if (s.includes('مرتب') || s.includes('mattress')) return 'mattresses';
-  if (s.includes('مخد') || s.includes('وساد') || s.includes('pillow')) return 'pillows';
-  if (s.includes('مفرش') || s.includes('مفروش') || s.includes('bedding') || s.includes('sheet') || s.includes('لحاف') || s.includes('لحف')) return 'bedding';
-  if (s.includes('أكثر') || s.includes('اكثر') || s.includes('رواج') || s.includes('best') || s.includes('seller')) return 'best-sellers';
-  return 'mattresses';
+
+  // ⚠️ IMPORTANT: Check the MOST SPECIFIC keywords FIRST.
+  // "مخدة طبية" contains "طبية" which is also in the mattresses check,
+  // so we must check "مخد"/"وساد" BEFORE "طبية"/"فوم".
+
+  // 1. مخدات / وسائد (most specific — check first!)
+  if (
+    s.includes('مخد') || s.includes('وساد') || s.includes('وسائد') ||
+    s.includes('pillow') || s.includes('خدادية') || s.includes('خداديه') ||
+    s.includes('مخدة') || s.includes('مخده')
+  ) return 'pillows';
+
+  // 2. مفروشات / لحف / ملايات / مفارش (check second)
+  if (
+    s.includes('مفرش') || s.includes('مفروش') || s.includes('مفارش') ||
+    s.includes('bedding') || s.includes('sheet') || s.includes('لحاف') ||
+    s.includes('لحف') || s.includes('ملاية') || s.includes('ملايه') ||
+    s.includes('ملايات') || s.includes('شرشف') || s.includes('غطاء') ||
+    s.includes('بطانية') || s.includes('بطانيه') || s.includes('دافئ') ||
+    s.includes('فندقي') || s.includes('فندقية') || s.includes('مفارش')
+  ) return 'bedding';
+
+  // 3. مراتب (متصلة / منفصلة / سوست / طبية / إلخ)
+  if (
+    s.includes('مرتب') || s.includes('مراتب') || s.includes('mattress') ||
+    s.includes('سوست') || s.includes('سوسة') || s.includes('سوسه') ||
+    s.includes('متصلة') || s.includes('منفصلة') || s.includes('طبية') ||
+    s.includes('طبي') || s.includes('spring') || s.includes('pocket') ||
+    s.includes('فوم') || s.includes('foam') || s.includes('اسفنج') ||
+    s.includes('مرتبة') || s.includes('مرتبه')
+  ) return 'mattresses';
+
+  // 4. الأكثر مبيعاً / رواجاً
+  if (
+    s.includes('أكثر') || s.includes('اكثر') || s.includes('رواج') ||
+    s.includes('best') || s.includes('seller') || s.includes('مبيع')
+  ) return 'best-sellers';
+
+  // إذا لم يتم التعرف على القسم، نستخدم "الأكثر مبيعاً" بدلاً من "مراتب"
+  // حتى لا تظهر كل المنتجات في قسم المراتب فقط
+  return 'best-sellers';
 }
 
 interface AdminDashboardModalProps {
@@ -3391,10 +3427,9 @@ export default function AdminDashboardModal({
                               className="w-full bg-emerald-50/60 border border-emerald-300 rounded-xl px-3.5 py-2 text-xs font-extrabold text-emerald-950 focus:ring-2 focus:ring-emerald-600 focus:outline-none cursor-pointer text-right shadow-inner"
                             >
                               <option value="auto">🌐 القراءة التلقائية للقسم من عمود الإكسل</option>
-                              <option value="mattresses">🛏️ قسم جميع المراتب العادية والطبية (mattresses)</option>
-                              <option value="pillows">🛌 قسم المخدات والخداديات الطبية (pillows)</option>
-                              <option value="bedding">🧵 قسم المفروشات واللحف الفندقية (bedding)</option>
-                              <option value="best-sellers">🔥 قسم الأكثر مبيعاً والرواج (best-sellers)</option>
+                              <option value="mattresses">🛏️سوست منفصله  (mattresses)</option>
+                              <option value="pillows">🛌 متصله  (pillows)</option>
+                              <option value="bedding">🧵 طبيه (bedding)</option>
                             </select>
                           </div>
 

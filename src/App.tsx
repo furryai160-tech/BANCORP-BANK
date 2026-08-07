@@ -34,6 +34,7 @@ import {
   syncProductsToSupabase, 
   subscribeToSitePhrases, 
   syncSitePhrasesToSupabase, 
+  fetchSitePhrasesFromSupabase,
   subscribeToShippingConfig, 
   syncShippingConfigToSupabase, 
   subscribeToCoupons, 
@@ -41,6 +42,18 @@ import {
 } from './lib/supabase';
 
 const DEFAULT_PHRASES = {
+  top_delivery_banner: '🚚 التوصيل مجاني بالكامل والدفع بعد ما تستلم وتجرب!',
+  top_delivery_banner_badge: 'مفاجأة',
+  top_delivery_banner_enabled: 'true',
+  iso_banner_title: 'شهادة الجودة العالمية ISO 9001:2015 المعتمدة والتوصيل المجاني',
+  iso_banner_badge: 'علامة جودة معتمدة رسمياً | ISO 9001:2015',
+  iso_banner_desc: 'تخضع جميع مراتب ومفروشات موربيدو براند لأعلى معايير الجودة والتصنيع الفندقي العالمي مع شحن وتوصيل مجاني بالكامل والدفع بعد المعاينة والتجربة!',
+  iso_banner_hidden: 'false',
+  iso_banner_hide_image: 'false',
+  iso_banner_feat1: 'توصيل مجاني والدفع بعد المعاينة',
+  iso_banner_feat2: 'ضمان معتمد صريح 10 سنوات',
+  iso_banner_feat3: 'خامات صحية ومطابقة للمواصفات',
+  iso_banner_seal_text: 'مستند جودة موثق رسمياً',
   catalog_title_all: 'الصفحة الرئيسية ومستلزمات النوم الفاخرة من موربيدو',
   catalog_desc_all: 'مرحباً بكم في الموقع الرسمي لشركة موربيدو. تصفح مجموعتنا الطبية والفاخرة من المراتب، المخدات، واللحف المصممة هندسياً لتوفر لك تجربة نوم عميقة كالفنادق العالمية.',
   catalog_title_pillows: 'مخدات ومفروشات فندقية',
@@ -278,6 +291,31 @@ export default function App() {
       window.removeEventListener('storage', handleStorageChange);
       if (bc) bc.close();
     };
+  }, []);
+
+  // Direct prompt fetch from Supabase on page load (ensures all visitors see latest phrases)
+  useEffect(() => {
+    let cancelled = false;
+    const loadPhrasesFromDB = async () => {
+      try {
+        const dbPhrases = await fetchSitePhrasesFromSupabase();
+        if (!cancelled && dbPhrases && Object.keys(dbPhrases).length > 0) {
+          setSitePhrases(prev => {
+            const merged = { ...prev, ...dbPhrases };
+            try {
+              localStorage.setItem('morbido_site_phrases', JSON.stringify(merged));
+            } catch (e) {
+              console.error(e);
+            }
+            return merged;
+          });
+        }
+      } catch (e) {
+        console.warn('Failed to fetch phrases from Supabase on load:', e);
+      }
+    };
+    loadPhrasesFromDB();
+    return () => { cancelled = true; };
   }, []);
 
   // Load cart, favorites, and user session from localStorage/Supabase

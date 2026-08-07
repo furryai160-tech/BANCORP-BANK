@@ -215,50 +215,81 @@ export async function getUserProfileFromSupabase(userId: string): Promise<any | 
  */
 
 // --- Store Data generic helpers ---
-async function getStoreData(id: string) {
-  try {
-    const { data, error } = await supabase.from('store_data').select('data').eq('id', id).single();
-    if (error) {
-      console.warn(`Supabase getStoreData error for ${id}:`, error.message);
-      return null;
+async function getStoreData(id: string, retries = 3): Promise<any | null> {
+  for (let attempt = 1; attempt <= retries; attempt++) {
+    try {
+      const { data, error } = await supabase.from('store_data').select('data').eq('id', id).maybeSingle();
+      if (error) {
+        console.warn(`Supabase getStoreData error for ${id} (attempt ${attempt}/${retries}):`, error.message);
+      } else {
+        return data?.data ?? null;
+      }
+    } catch (err: any) {
+      console.warn(`Supabase getStoreData exception for ${id} (attempt ${attempt}/${retries}):`, err.message);
     }
-    return data?.data;
-  } catch (err: any) {
-    console.warn(`Supabase getStoreData exception for ${id}:`, err.message);
-    return null;
+    if (attempt < retries) {
+      await new Promise(resolve => setTimeout(resolve, 800 * attempt));
+    }
   }
+  return null;
 }
 
-async function setStoreData(id: string, payload: any) {
-  await supabase.from('store_data').upsert({ id, data: payload, updated_at: new Date().toISOString() }, { onConflict: 'id' });
+async function setStoreData(id: string, payload: any): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const { error } = await supabase.from('store_data').upsert(
+      { id, data: payload, updated_at: new Date().toISOString() },
+      { onConflict: 'id' }
+    );
+    if (error) {
+      console.error(`Supabase setStoreData error for ${id}:`, error.message);
+      return { ok: false, error: error.message };
+    }
+    return { ok: true };
+  } catch (err: any) {
+    console.error(`Supabase setStoreData exception for ${id}:`, err.message);
+    return { ok: false, error: err.message };
+  }
 }
 
 // 1. Synchronize Products
 export function subscribeToProducts(onProductsChange: (products: any[]) => void) {
-  // Fetch initial
-  getStoreData('products').then(data => {
-    if (data && Array.isArray(data.items)) {
+  let cancelled = false;
+
+  // Fetch initial (with retry built into getStoreData)
+  const fetchInitial = async () => {
+    const data = await getStoreData('products');
+    if (!cancelled && data && Array.isArray(data.items)) {
       onProductsChange(data.items);
     }
-  });
+  };
+  fetchInitial();
 
   // Subscribe to changes
   const channel = supabase.channel('public:store_data:products')
     .on('postgres_changes', { event: '*', schema: 'public', table: 'store_data', filter: 'id=eq.products' }, payload => {
-      if (payload.new && (payload.new as any).data?.items) {
+      if (!cancelled && payload.new && (payload.new as any).data?.items) {
         onProductsChange((payload.new as any).data.items);
       }
     })
     .subscribe();
 
-  return () => { supabase.removeChannel(channel); };
+  return () => {
+    cancelled = true;
+    supabase.removeChannel(channel);
+  };
 }
 
-export async function syncProductsToSupabase(products: any[]) {
+export async function syncProductsToSupabase(products: any[]): Promise<boolean> {
+  if (!isSupabaseConfigured) return true;
   try {
-    await setStoreData('products', { items: products });
+    const result = await setStoreData('products', { items: products });
+    if (!result.ok) {
+      console.warn("Supabase sync products failed:", result.error);
+    }
+    return result.ok;
   } catch (err: any) {
     console.warn("Supabase sync products info:", err.message);
+    return false;
   }
 }
 
