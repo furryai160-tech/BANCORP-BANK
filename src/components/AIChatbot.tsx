@@ -146,22 +146,40 @@ export default function AIChatbot({ favorites = [], onOpenFavorites, onAddToCart
     }
 
     try {
-      const response = await fetch('/api/chat', {
+      // Try Groq API first (faster and more reliable)
+      let response = await fetch('/api/chat/groq', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json'
         },
         body: JSON.stringify({
-          messages: activeHistory,
-          apiKey: customApiKey || undefined
+          messages: activeHistory
         })
       });
 
-      if (!response.ok) {
-        throw new Error('فشل في الاتصال بالخادم الذكي.');
+      let data = await response.json();
+
+      // Fallback to Gemini if Groq fails
+      if (!response.ok || data.error) {
+        console.warn('Groq API failed, falling back to Gemini:', data.error);
+        response = await fetch('/api/chat', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            messages: activeHistory,
+            apiKey: customApiKey || undefined
+          })
+        });
+
+        if (!response.ok) {
+          throw new Error('فشل في الاتصال بالخادم الذكي.');
+        }
+
+        data = await response.json();
       }
 
-      const data = await response.json();
       const botMsg: ChatMessage = {
         id: String(Date.now() + 1),
         role: 'assistant',
