@@ -79,8 +79,11 @@ app.post("/api/chat/groq", async (req, res) => {
     }
 
     const GROQ_API_KEY = process.env.GROQ_API_KEY;
+    
+    // If no API key, use simulation mode
     if (!GROQ_API_KEY) {
-      return res.status(500).json({ error: "مفتاح Groq API غير مُعدّ." });
+      console.warn("⚠️ Groq API key not found, using simulation mode");
+      return simulateBotResponse(req, res);
     }
 
     const lastMessage = messages[messages.length - 1]?.content || "";
@@ -131,33 +134,66 @@ app.post("/api/chat/groq", async (req, res) => {
       content: m.content || ""
     }));
 
-    const response = await axios.post(
-      "https://api.groq.com/openai/v1/chat/completions",
-      {
-        model: "openai/gpt-oss-20b",
-        messages: [
-          { role: "system", content: systemPrompt },
-          ...formattedMessages
-        ],
-        temperature: 0.7,
-        max_tokens: 512,
-      },
-      {
-        headers: {
-          Authorization: `Bearer ${GROQ_API_KEY}`,
-          "Content-Type": "application/json",
+    try {
+      const response = await axios.post(
+        "https://api.groq.com/openai/v1/chat/completions",
+        {
+          model: "openai/gpt-oss-20b",
+          messages: [
+            { role: "system", content: systemPrompt },
+            ...formattedMessages
+          ],
+          temperature: 0.7,
+          max_tokens: 512,
         },
-      }
-    );
+        {
+          headers: {
+            Authorization: `Bearer ${GROQ_API_KEY}`,
+            "Content-Type": "application/json",
+          },
+        }
+      );
 
-    const reply = response.data.choices[0]?.message?.content || "عذراً يا فندم، واجهت مشكلة في معالجة طلبك حالياً. هل يمكنك إعادة كتابة سؤالك؟";
-    return res.json({ reply });
+      const reply = response.data.choices[0]?.message?.content || "عذراً يا فندم، واجهت مشكلة في معالجة طلبك حالياً. هل يمكنك إعادة كتابة سؤالك؟";
+      return res.json({ reply });
+    } catch (apiError: any) {
+      console.error("Groq API Error, falling back to simulation:", apiError.response?.data || apiError.message);
+      // Fallback to simulation mode on API errors
+      return simulateBotResponse(req, res);
+    }
 
   } catch (error: any) {
     console.error("Groq Chat API Error:", error.response?.data || error.message);
     return res.status(500).json({ error: "حدث خطأ أثناء التواصل مع خادم الذكاء الاصطناعي." });
   }
 });
+
+// Simulation mode for when APIs are unavailable
+function simulateBotResponse(req: any, res: any) {
+  const { messages } = req.body;
+  const lastMessage = messages?.[messages.length - 1]?.content || "";
+  
+  let simulatedReply = "أهلاً بك يا فندم في موربيدو بد! ❤️ نسعد جداً بخدمتك. متجرنا يوفر مخدات ميموري فوم الطبية، ومراتب أورثوبيدك لدعم الظهر، ولحاف الفنادق الفاخر. كيف يمكننا مساعدتك اليوم؟";
+
+  if (lastMessage.includes("سعر") || lastMessage.includes("بكام") || lastMessage.includes("مرتبة") || lastMessage.includes("مخدة")) {
+    simulatedReply = "أهلاً بك يا فندم! المخدة الطبية ميموري فوم بمبلغ 1200 جنيه، والمرتبة الطبية أورثوبيدك لدعم الظهر بـ 4500 جنيه، بينما المرتبة ميموري بوكيت الذكية بسعر 6800 جنيه وعليها ضمان 10 سنوات وتوصيل مجاني! يمكنك إضافة المنتج للسلة الآن والطلب مباشرة.";
+  } else if (lastMessage.includes("شحن") || lastMessage.includes("توصيل")) {
+    simulatedReply = "التوصيل مجاني تماماً لأي طلبية تتجاوز 2000 جنيه مصري يا فندم! ويصلك في خلال 48 ساعة عمل لجميع المحافظات مع إمكانية الدفع عند الاستلام.";
+  } else if (lastMessage.includes("ضمان") || lastMessage.includes("استرجاع")) {
+    simulatedReply = "نوفر لك ضمان استبدال واسترجاع كامل لو واجهتك أي مشكلة أو عيب صناعة، والخدمة تتم بسرعة فائقة عبر فريق الدعم ومندوبينا! تفضل بطلبك بأمان وثقة.";
+  } else if (lastMessage.includes("مخدة") || lastMessage.includes("وسادة")) {
+    simulatedReply = "لدينا مجموعة مميزة من المخدات الطبية: مخدة ميموري فوم الطبية (1200 جنيه) لدعم فقرات الرقبة، ومخدة لاتكس طبيعي مبرد (1550 جنيه) لمpatients الحساسية، ومخدة الحوامل الداعمة (490 جنيه) لراحة الحوامل. أي نوع تفضل؟";
+  } else if (lastMessage.includes("مرتبة") || lastMessage.includes("سوست")) {
+    simulatedReply = "نوفر مرتبتين طبيتين فاخرتين: مرتبة أورثوبيدك لدعم الظهر (4500 جنيه) بشاسيه سوست كربونية قوية، ومرتبة ميموري بوكيت الذكية (6800 جنيه) بسوست منفصلة مغلفة وضمان 10 سنوات. كليهما يوفر راحة استثنائية!";
+  } else if (lastMessage.includes("لحاف") || lastMessage.includes("ملاية") || lastMessage.includes("فرش")) {
+    simulatedReply = "لدينا أطقم مفروشات فندقية فاخرة: لحاف فنادق فاخر (1800 جنيه) بمقاس كينج، وطقم ملاية جكار فندقي 4 قطع (1150 جنيه) بنقوش كلاسيكية، وملاية أستيك قطن فندقي (720 جنيه). جميعها من خامات عالية الجودة!";
+  }
+
+  // Mimic typing delay
+  setTimeout(() => {
+    res.json({ reply: simulatedReply });
+  }, 600);
+}
 
 // AI Chatbot endpoint (Gemini)
 app.post("/api/chat", async (req, res) => {
