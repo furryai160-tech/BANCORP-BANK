@@ -3,11 +3,22 @@ import { createClient } from '@supabase/supabase-js';
 import { Order, WarrantyRequest, StaffPermissions } from '../types';
 
 // Initialize Supabase Client
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || 'https://placeholder.supabase.co';
-const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || 'placeholder';
+const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || '';
+const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || '';
 
-export const supabase = createClient(supabaseUrl, supabaseAnonKey);
-export const isSupabaseConfigured = Boolean(import.meta.env.VITE_SUPABASE_URL && import.meta.env.VITE_SUPABASE_ANON_KEY);
+export const isSupabaseConfigured = Boolean(supabaseUrl && supabaseAnonKey && supabaseUrl !== 'https://placeholder.supabase.co');
+
+// Only create the client if configured, otherwise use a no-op stub
+function createNoopSupabase() {
+  const noop = new Proxy({}, {
+    get: () => () => Promise.resolve({ data: null, error: null }),
+  });
+  return noop as any;
+}
+
+export const supabase = isSupabaseConfigured
+  ? createClient(supabaseUrl, supabaseAnonKey)
+  : createNoopSupabase();
 
 export interface AppUser {
   id: string;
@@ -205,8 +216,17 @@ export async function getUserProfileFromSupabase(userId: string): Promise<any | 
 
 // --- Store Data generic helpers ---
 async function getStoreData(id: string) {
-  const { data } = await supabase.from('store_data').select('data').eq('id', id).single();
-  return data?.data;
+  try {
+    const { data, error } = await supabase.from('store_data').select('data').eq('id', id).single();
+    if (error) {
+      console.warn(`Supabase getStoreData error for ${id}:`, error.message);
+      return null;
+    }
+    return data?.data;
+  } catch (err: any) {
+    console.warn(`Supabase getStoreData exception for ${id}:`, err.message);
+    return null;
+  }
 }
 
 async function setStoreData(id: string, payload: any) {
@@ -243,11 +263,38 @@ export async function syncProductsToSupabase(products: any[]) {
 }
 
 // 2. Synchronize Site Phrases
-export function subscribeToSitePhrases(onPhrasesChange: (phrases: Record<string, string>) => void) {
-  getStoreData('phrases').then(data => {
-    if (data && data.phrases) onPhrasesChange(data.phrases);
-  });
+export async function fetchSitePhrasesFromSupabase(): Promise<Record<string, string> | null> {
+  if (!isSupabaseConfigured) return null;
+  try {
+    const data = await getStoreData('phrases');
+    if (data && data.phrases && typeof data.phrases === 'object') {
+      return data.phrases as Record<string, string>;
+    }
+  } catch (err: any) {
+    console.warn("Supabase fetch phrases info:", err.message);
+  }
+  return null;
+}
 
+export function subscribeToSitePhrases(onPhrasesChange: (phrases: Record<string, string>) => void) {
+  // Fetch initial (retries if fails silently)
+  let retryCount = 0;
+  const fetchPhrases = async () => {
+    try {
+      const phrases = await fetchSitePhrasesFromSupabase();
+      if (phrases && Object.keys(phrases).length > 0) {
+        onPhrasesChange(phrases);
+      }
+    } catch (err: any) {
+      retryCount++;
+      if (retryCount < 3) {
+        setTimeout(fetchPhrases, 1500);
+      }
+    }
+  };
+  fetchPhrases();
+
+  // Subscribe to changes
   const channel = supabase.channel('public:store_data:phrases')
     .on('postgres_changes', { event: '*', schema: 'public', table: 'store_data', filter: 'id=eq.phrases' }, payload => {
       if (payload.new && (payload.new as any).data?.phrases) {
