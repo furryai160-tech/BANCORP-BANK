@@ -459,7 +459,7 @@ export default function AdminDashboardModal({
       email: cleanEmail,
       phone: cleanPhone,
       password: newAccPassword.trim(),
-      createdAt: new Date().toLocaleDateString('ar-EG'),
+      createdAt: new Date().toISOString(),
       role: newAccRole,
       isAdmin: newAccRole === 'admin',
       isDesigner: newAccRole === 'designer',

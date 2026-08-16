@@ -285,20 +285,43 @@ export function getCurrentUserSync(): AppUser | null {
 export async function saveUserProfileToSupabase(user: any) {
   try {
     if (!user || !user.id) return;
-    const { error } = await supabase
-      .from('users')
-      .upsert({
-        id: user.id,
-        email: user.email,
-        name: user.name,
-        phone: user.phone,
-        is_admin: Boolean(user.isAdmin || user.role === 'admin'),
-        is_designer: Boolean(user.isDesigner || user.role === 'designer'),
-        role: user.role || (user.isAdmin ? 'admin' : user.isDesigner ? 'designer' : 'customer'),
-        permissions: user.permissions || null,
-        created_at: user.createdAt || new Date().toISOString()
-      }, { onConflict: 'id' });
-    if (error) console.warn("Supabase save user profile info:", error.message);
+    
+    // Ensure valid ISO date string for PostgreSQL timestamp with time zone column
+    let validCreatedAt = new Date().toISOString();
+    if (user.createdAt && typeof user.createdAt === 'string') {
+      const d = new Date(user.createdAt);
+      if (!isNaN(d.getTime())) {
+        validCreatedAt = d.toISOString();
+      }
+    }
+
+    const payload: any = {
+      id: String(user.id),
+      email: user.email,
+      name: user.name,
+      phone: user.phone,
+      is_admin: Boolean(user.isAdmin || user.role === 'admin'),
+      is_designer: Boolean(user.isDesigner || user.role === 'designer'),
+      role: user.role || (user.isAdmin ? 'admin' : user.isDesigner ? 'designer' : 'customer'),
+      permissions: user.permissions || null,
+      created_at: validCreatedAt
+    };
+
+    if (user.password) {
+      payload.password = user.password;
+    }
+
+    const { error } = await supabase.from('users').upsert(payload, { onConflict: 'id' });
+
+    if (error) {
+      // If table doesn't have password column, retry without password
+      if (error.message && error.message.includes('password')) {
+        delete payload.password;
+        await supabase.from('users').upsert(payload, { onConflict: 'id' });
+      } else {
+        console.warn("Supabase save user profile warning:", error.message);
+      }
+    }
   } catch (err: any) {
     console.warn("Supabase save user profile error:", err.message);
   }

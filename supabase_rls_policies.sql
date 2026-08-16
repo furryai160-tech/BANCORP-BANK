@@ -65,6 +65,10 @@ CREATE POLICY "warranties_public_all"
 -- ============================================================
 -- 5. users — public can sign up and read/update profiles
 -- ============================================================
+ALTER TABLE IF EXISTS users ADD COLUMN IF NOT EXISTS password TEXT;
+ALTER TABLE IF EXISTS users ADD COLUMN IF NOT EXISTS role TEXT;
+ALTER TABLE IF EXISTS users ADD COLUMN IF NOT EXISTS permissions JSONB;
+
 DROP POLICY IF EXISTS "users_public_select" ON users;
 CREATE POLICY "users_public_select"
   ON users FOR SELECT
