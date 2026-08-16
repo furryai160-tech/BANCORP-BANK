@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { 
   X, ShoppingBag, Package, Send, Shield, Key, Plus, Trash2, 
@@ -6,9 +6,9 @@ import {
   TrendingUp, Coins, Percent, Map, Settings, Star, FileSpreadsheet, UploadCloud,
   Check, AlertTriangle, QrCode, Printer, Lock, Unlock, KeyRound, Receipt, FileText, ShieldCheck, Truck, MapPin, Sparkles, Bot, ShieldAlert, Award
 } from 'lucide-react';
-import { Product, Order, Coupon, WarrantyRequest, ShippingConfig } from '../types';
+import { Product, Order, Coupon, WarrantyRequest, ShippingConfig, StaffPermissions } from '../types';
 import { CATEGORIES, GOVERNORATES, DEFAULT_SHIPPING_CONFIG } from '../data';
-import { getOrdersFromDatabase, getWarrantiesFromDatabase, subscribeToOrders, subscribeToWarranties, updateOrderStatusInSupabase, syncSitePhrasesToSupabase } from '../lib/supabase';
+import { getOrdersFromDatabase, getWarrantiesFromDatabase, subscribeToOrders, subscribeToWarranties, updateOrderStatusInSupabase, syncSitePhrasesToSupabase, syncUsersToSupabase, subscribeToUsers, saveUserProfileToSupabase, syncSecurityCredentialsToSupabase, fetchSecurityCredentialsFromSupabase, getCurrentUserSync } from '../lib/supabase';
 import { sendTelegramTestMessage } from '../lib/telegram';
 import * as XLSX from 'xlsx';
 import QRCode from 'qrcode';
@@ -171,8 +171,52 @@ export default function AdminDashboardModal({
   shippingConfig,
   onUpdateShippingConfig,
 }: AdminDashboardModalProps) {
-  const isDesigner = currentUser?.isDesigner;
-  const [activeTab, setActiveTab] = useState<string>(isDesigner ? 'designer_phrases' : 'orders');
+  // User RBAC Management states
+  const [usersList, setUsersList] = useState<any[]>(() => {
+    return JSON.parse(localStorage.getItem('morbido_users') || '[]');
+  });
+
+  const matchedUser = useMemo(() => {
+    if (!currentUser) return null;
+    return usersList.find(u => 
+      (currentUser.id && u.id === currentUser.id) || 
+      (currentUser.phone && u.phone === currentUser.phone) || 
+      (currentUser.email && u.email === currentUser.email)
+    );
+  }, [currentUser, usersList]);
+
+  const effectiveUser = matchedUser ? { ...currentUser, ...matchedUser } : currentUser;
+
+  const isDesigner = Boolean(effectiveUser?.isDesigner || effectiveUser?.role === 'designer');
+  const isAdmin = Boolean(effectiveUser?.isAdmin || effectiveUser?.role === 'admin' || (!isDesigner && effectiveUser?.role !== 'staff'));
+  const isStaff = Boolean(effectiveUser?.role === 'staff' && !isAdmin);
+  const permissions: StaffPermissions = effectiveUser?.permissions || {
+    canManageProducts: true,
+    canManageOrders: true,
+    canManageLabels: true,
+    canManageCoupons: true,
+    canManageWarranty: true,
+    canManageUsers: false,
+    canManagePhrases: false,
+    canManageExcel: true,
+  };
+
+  const getInitialTab = (): string => {
+    if (isDesigner) return 'designer_phrases';
+    if (isStaff) {
+      if (permissions.canManageOrders) return 'orders';
+      if (permissions.canManageProducts) return 'products';
+      if (permissions.canManageLabels) return 'labels';
+      if (permissions.canManageWarranty) return 'invoices';
+      if (permissions.canManageCoupons) return 'coupons';
+      if (permissions.canManagePhrases) return 'designer_phrases';
+      if (permissions.canManageUsers) return 'users';
+      return 'orders';
+    }
+    return 'orders';
+  };
+
+  const [activeTab, setActiveTab] = useState<string>(getInitialTab);
 
   // Shipping Management local states
   const [shippingForm, setShippingForm] = useState<ShippingConfig>(() => {
@@ -338,9 +382,6 @@ export default function AdminDashboardModal({
   };
 
   // User RBAC Management states
-  const [usersList, setUsersList] = useState<any[]>(() => {
-    return JSON.parse(localStorage.getItem('morbido_users') || '[]');
-  });
   const [showAddUserModal, setShowAddUserModal] = useState(false);
   const [newAccName, setNewAccName] = useState('');
   const [newAccEmail, setNewAccEmail] = useState('');
@@ -358,10 +399,45 @@ export default function AdminDashboardModal({
     canManageExcel: true,
   });
 
+  // Edit Existing User Role / Permissions
+  const [editingUserTarget, setEditingUserTarget] = useState<any | null>(null);
+  const [editUserRole, setEditUserRole] = useState<'admin' | 'staff' | 'designer' | 'customer'>('staff');
+  const [editUserPermissions, setEditUserPermissions] = useState<Record<string, boolean>>({
+    canManageProducts: true,
+    canManageOrders: true,
+    canManageLabels: true,
+    canManageCoupons: true,
+    canManageWarranty: true,
+    canManageUsers: false,
+    canManagePhrases: false,
+    canManageExcel: true,
+  });
+
   const [resetUserPassTarget, setResetUserPassTarget] = useState<any | null>(null);
   const [resetUserNewPass, setResetUserNewPass] = useState('');
 
-  const handleCreateUserAccount = (e: React.FormEvent) => {
+  // Subscribe to real-time users list
+  useEffect(() => {
+    const unsub = subscribeToUsers((dbUsers) => {
+      if (dbUsers && Array.isArray(dbUsers) && dbUsers.length > 0) {
+        setUsersList(dbUsers);
+        localStorage.setItem('morbido_users', JSON.stringify(dbUsers));
+      } else {
+        // If Supabase is empty or brand new, push any existing local accounts to Supabase
+        try {
+          const local = JSON.parse(localStorage.getItem('morbido_users') || '[]');
+          if (Array.isArray(local) && local.length > 0) {
+            syncUsersToSupabase(local);
+          }
+        } catch (e) {}
+      }
+    });
+    return () => {
+      unsub();
+    };
+  }, []);
+
+  const handleCreateUserAccount = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newAccName.trim() || !newAccPhone.trim() || !newAccPassword.trim()) {
       alert('الرجاء تعبئة الاسم ورقم الموبايل وكلمة المرور.');
@@ -387,12 +463,23 @@ export default function AdminDashboardModal({
       role: newAccRole,
       isAdmin: newAccRole === 'admin',
       isDesigner: newAccRole === 'designer',
-      permissions: newAccPermissions,
+      permissions: newAccRole === 'admin' ? {
+        canManageProducts: true,
+        canManageOrders: true,
+        canManageLabels: true,
+        canManageCoupons: true,
+        canManageWarranty: true,
+        canManageUsers: true,
+        canManagePhrases: true,
+        canManageExcel: true,
+      } : newAccPermissions,
     };
 
     const updated = [newUser, ...usersList];
     setUsersList(updated);
     localStorage.setItem('morbido_users', JSON.stringify(updated));
+    await syncUsersToSupabase(updated);
+    await saveUserProfileToSupabase(newUser);
 
     triggerToast(`🎉 تم إنشاء حساب (${newAccName.trim()}) وتحديد الصلاحيات والمهام بنجاح!`);
     setShowAddUserModal(false);
@@ -402,6 +489,76 @@ export default function AdminDashboardModal({
     setNewAccPassword('');
   };
 
+  const handleStartEditUser = (u: any) => {
+    setEditingUserTarget(u);
+    const r = u.role || (u.isAdmin ? 'admin' : u.isDesigner ? 'designer' : 'customer');
+    setEditUserRole(r);
+    setEditUserPermissions(u.permissions || {
+      canManageProducts: true,
+      canManageOrders: true,
+      canManageLabels: true,
+      canManageCoupons: true,
+      canManageWarranty: true,
+      canManageUsers: false,
+      canManagePhrases: false,
+      canManageExcel: true,
+    });
+  };
+
+  const handleSaveEditUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingUserTarget) return;
+
+    let modifiedUser: any = null;
+    const updated = usersList.map(u => {
+      if (u.id === editingUserTarget.id || u.phone === editingUserTarget.phone) {
+        modifiedUser = {
+          ...u,
+          role: editUserRole,
+          isAdmin: editUserRole === 'admin',
+          isDesigner: editUserRole === 'designer',
+          permissions: editUserRole === 'admin' ? {
+            canManageProducts: true,
+            canManageOrders: true,
+            canManageLabels: true,
+            canManageCoupons: true,
+            canManageWarranty: true,
+            canManageUsers: true,
+            canManagePhrases: true,
+            canManageExcel: true,
+          } : editUserPermissions,
+        };
+        return modifiedUser;
+      }
+      return u;
+    });
+
+    setUsersList(updated);
+    localStorage.setItem('morbido_users', JSON.stringify(updated));
+    await syncUsersToSupabase(updated);
+    if (modifiedUser) {
+      await saveUserProfileToSupabase(modifiedUser);
+
+      // If the modified user is the active user in this browser, update session immediately
+      const currentSession = getCurrentUserSync();
+      if (currentSession && (currentSession.id === modifiedUser.id || currentSession.phone === modifiedUser.phone)) {
+        const updatedSession = { ...currentSession, ...modifiedUser };
+        localStorage.setItem('morbido_current_user', JSON.stringify(updatedSession));
+      }
+
+      // Broadcast permission change to other tabs/windows
+      if (typeof BroadcastChannel !== 'undefined') {
+        try {
+          const bc = new BroadcastChannel('morbido_store_sync');
+          bc.postMessage({ type: 'USER_PERMISSIONS_UPDATED', user: modifiedUser });
+          bc.close();
+        } catch (_) {}
+      }
+    }
+    triggerToast(`✅ تم تحديث دور وصلاحيات (${editingUserTarget.name}) بنجاح!`);
+    setEditingUserTarget(null);
+  };
+
   const handleResetUserPasswordSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!resetUserPassTarget || !resetUserNewPass.trim()) {
@@ -409,15 +566,21 @@ export default function AdminDashboardModal({
       return;
     }
 
+    let modifiedUser: any = null;
     const updated = usersList.map(u => {
       if (u.id === resetUserPassTarget.id || u.phone === resetUserPassTarget.phone) {
-        return { ...u, password: resetUserNewPass.trim() };
+        modifiedUser = { ...u, password: resetUserNewPass.trim() };
+        return modifiedUser;
       }
       return u;
     });
 
     setUsersList(updated);
     localStorage.setItem('morbido_users', JSON.stringify(updated));
+    syncUsersToSupabase(updated);
+    if (modifiedUser) {
+      saveUserProfileToSupabase(modifiedUser);
+    }
     triggerToast(`🔑 تم تعيين كلمة المرور الجديدة للحساب (${resetUserPassTarget.name}) بنجاح!`);
     setResetUserPassTarget(null);
     setResetUserNewPass('');
@@ -428,6 +591,7 @@ export default function AdminDashboardModal({
     const updated = usersList.filter(u => u.id !== userToDelete.id && u.phone !== userToDelete.phone);
     setUsersList(updated);
     localStorage.setItem('morbido_users', JSON.stringify(updated));
+    syncUsersToSupabase(updated);
     triggerToast('تم حذف الحساب بنجاح.');
   };
 
@@ -1095,24 +1259,36 @@ export default function AdminDashboardModal({
   };
 
   // Security Actions
-  const handleSaveSecurity = () => {
+  const handleSaveSecurity = async () => {
     if (!adminPhone.trim() || !adminPassword.trim()) {
       alert('الرجاء تعبئة حقل الهاتف وحقل كلمة المرور بشكل صحيح.');
       return;
     }
     localStorage.setItem('morbido_admin_phone', adminPhone.trim());
     localStorage.setItem('morbido_admin_password', adminPassword.trim());
-    triggerToast('تم تعديل بيانات الدخول الخاصة بالأدمن بنجاح!');
+    await syncSecurityCredentialsToSupabase({
+      adminPhone: adminPhone.trim(),
+      adminPassword: adminPassword.trim(),
+      designerPhone: designerPhone.trim(),
+      designerPassword: designerPassword.trim()
+    });
+    triggerToast('تم تعديل بيانات الدخول الخاصة بالأدمن بنجاح ومزامنتها سحابياً!');
   };
 
-  const handleSaveDesignerSecurity = () => {
+  const handleSaveDesignerSecurity = async () => {
     if (!designerPhone.trim() || !designerPassword.trim()) {
       alert('الرجاء تعبئة حقل الهاتف وحقل كلمة المرور بشكل صحيح.');
       return;
     }
     localStorage.setItem('morbido_designer_phone', designerPhone.trim());
     localStorage.setItem('morbido_designer_password', designerPassword.trim());
-    triggerToast('🔐 تم تعديل بيانات الدخول للمصمم بنجاح! يرجى استخدامها في المرة القادمة.');
+    await syncSecurityCredentialsToSupabase({
+      adminPhone: adminPhone.trim(),
+      adminPassword: adminPassword.trim(),
+      designerPhone: designerPhone.trim(),
+      designerPassword: designerPassword.trim()
+    });
+    triggerToast('🔐 تم تعديل بيانات الدخول للمصمم بنجاح ومزامنتها سحابياً!');
   };
 
   // Products Actions
@@ -1546,10 +1722,10 @@ export default function AdminDashboardModal({
           <div className="flex items-center gap-2">
             <Shield className="w-5 h-5 text-primary" />
             <h2 className="text-lg font-black text-charcoal">
-              {isDesigner ? 'لوحة تحكم مصمم الموقع' : 'لوحة تحكم الإدارة ومتابعة المبيعات'}
+              {isDesigner ? 'لوحة تحكم مصمم الموقع' : isStaff ? `لوحة تحكم الموظف (${currentUser?.name || 'فريق العمل'})` : 'لوحة تحكم الإدارة ومتابعة المبيعات'}
             </h2>
             <span className="bg-primary/15 text-primary text-xs font-bold px-2 py-0.5 rounded-full">
-              موربيدو بد Morbido
+              {isStaff ? 'صلاحيات محددة' : 'موربيدو بد Morbido'}
             </span>
           </div>
           <button 
@@ -1616,142 +1792,168 @@ export default function AdminDashboardModal({
             </>
           ) : (
             <>
-              <button
-                onClick={() => setActiveTab('security')}
-                className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
-                  activeTab === 'security' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
-                }`}
-              >
-                <Key className="w-4 h-4" />
-                <span>الحماية والوصول</span>
-              </button>
+              {isAdmin && (
+                <button
+                  onClick={() => setActiveTab('security')}
+                  className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
+                    activeTab === 'security' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
+                  }`}
+                >
+                  <Key className="w-4 h-4" />
+                  <span>الحماية والوصول</span>
+                </button>
+              )}
 
-              <button
-                onClick={() => setActiveTab('gemini_key')}
-                className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
-                  activeTab === 'gemini_key' 
-                    ? 'bg-purple-800 text-white shadow-lg ring-2 ring-purple-300' 
-                    : 'bg-purple-50 hover:bg-purple-100 text-purple-900 border border-purple-200'
-                }`}
-              >
-                <Bot className="w-4 h-4 text-purple-600" />
-                <span>🔑 مفتاح Gemini API (تغذية البوت)</span>
-              </button>
+              {isAdmin && (
+                <button
+                  onClick={() => setActiveTab('gemini_key')}
+                  className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
+                    activeTab === 'gemini_key' 
+                      ? 'bg-purple-800 text-white shadow-lg ring-2 ring-purple-300' 
+                      : 'bg-purple-50 hover:bg-purple-100 text-purple-900 border border-purple-200'
+                  }`}
+                >
+                  <Bot className="w-4 h-4 text-purple-600" />
+                  <span>🔑 مفتاح Gemini API (تغذية البوت)</span>
+                </button>
+              )}
 
-              <button
-                onClick={() => setActiveTab('designer_phrases')}
-                className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
-                  activeTab === 'designer_phrases' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
-                }`}
-              >
-                <Settings className="w-4 h-4" />
-                <span>نصوص الموقع (المصمم)</span>
-              </button>
+              {(isAdmin || permissions.canManagePhrases) && (
+                <button
+                  onClick={() => setActiveTab('designer_phrases')}
+                  className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
+                    activeTab === 'designer_phrases' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
+                  }`}
+                >
+                  <Settings className="w-4 h-4" />
+                  <span>نصوص الموقع (المصمم)</span>
+                </button>
+              )}
 
-              <button
-                onClick={() => setActiveTab('telegram')}
-                className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
-                  activeTab === 'telegram' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
-                }`}
-              >
-                <Send className="w-4 h-4" />
-                <span>ربط بوت تلجرام</span>
-                {isBotUnlocked ? (
-                  <Unlock className="w-3.5 h-3.5 text-green-400 mr-0.5" />
-                ) : (
-                  <Lock className="w-3.5 h-3.5 opacity-70 mr-0.5" />
-                )}
-              </button>
+              {isAdmin && (
+                <button
+                  onClick={() => setActiveTab('telegram')}
+                  className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
+                    activeTab === 'telegram' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
+                  }`}
+                >
+                  <Send className="w-4 h-4" />
+                  <span>ربط بوت تلجرام</span>
+                  {isBotUnlocked ? (
+                    <Unlock className="w-3.5 h-3.5 text-green-400 mr-0.5" />
+                  ) : (
+                    <Lock className="w-3.5 h-3.5 opacity-70 mr-0.5" />
+                  )}
+                </button>
+              )}
 
-              <button
-                onClick={() => setActiveTab('products')}
-                className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
-                  activeTab === 'products' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
-                }`}
-              >
-                <Package className="w-4 h-4" />
-                <span>إدارة المنتجات والمقاسات</span>
-              </button>
+              {(isAdmin || permissions.canManageProducts) && (
+                <button
+                  onClick={() => setActiveTab('products')}
+                  className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
+                    activeTab === 'products' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
+                  }`}
+                >
+                  <Package className="w-4 h-4" />
+                  <span>إدارة المنتجات والمقاسات</span>
+                </button>
+              )}
 
-              <button
-                onClick={() => setActiveTab('labels')}
-                className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
-                  activeTab === 'labels' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
-                }`}
-              >
-                <QrCode className="w-4 h-4 text-emerald-600 animate-pulse" />
-                <span>ملصقات الـ QR والباركود</span>
-              </button>
+              {(isAdmin || permissions.canManageLabels) && (
+                <button
+                  onClick={() => setActiveTab('labels')}
+                  className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
+                    activeTab === 'labels' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
+                  }`}
+                >
+                  <QrCode className="w-4 h-4 text-emerald-600 animate-pulse" />
+                  <span>ملصقات الـ QR والباركود</span>
+                </button>
+              )}
 
-              <button
-                onClick={() => setActiveTab('analytics')}
-                className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
-                  activeTab === 'analytics' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
-                }`}
-              >
-                <TrendingUp className="w-4 h-4" />
-                <span>التقارير والأرباح</span>
-              </button>
+              {(isAdmin || permissions.canManageOrders) && (
+                <button
+                  onClick={() => setActiveTab('analytics')}
+                  className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
+                    activeTab === 'analytics' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
+                  }`}
+                >
+                  <TrendingUp className="w-4 h-4" />
+                  <span>التقارير والأرباح</span>
+                </button>
+              )}
 
-              <button
-                onClick={() => setActiveTab('orders')}
-                className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
-                  activeTab === 'orders' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
-                }`}
-              >
-                <ShoppingBag className="w-4 h-4" />
-                <span>الطلبات الواردة ({orders.length})</span>
-              </button>
+              {(isAdmin || permissions.canManageOrders) && (
+                <button
+                  onClick={() => setActiveTab('orders')}
+                  className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
+                    activeTab === 'orders' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
+                  }`}
+                >
+                  <ShoppingBag className="w-4 h-4" />
+                  <span>الطلبات الواردة ({orders.length})</span>
+                </button>
+              )}
 
-              <button
-                onClick={() => setActiveTab('invoices')}
-                className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
-                  activeTab === 'invoices' ? 'bg-emerald-700 text-white shadow' : 'text-charcoal hover:bg-gray-200'
-                }`}
-              >
-                <ShieldCheck className="w-4 h-4 text-emerald-400" />
-                <span>الضمان الرقمي المفعّل ({warranties.length})</span>
-              </button>
+              {(isAdmin || permissions.canManageWarranty) && (
+                <button
+                  onClick={() => setActiveTab('invoices')}
+                  className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
+                    activeTab === 'invoices' ? 'bg-emerald-700 text-white shadow' : 'text-charcoal hover:bg-gray-200'
+                  }`}
+                >
+                  <ShieldCheck className="w-4 h-4 text-emerald-400" />
+                  <span>الضمان الرقمي المفعّل ({warranties.length})</span>
+                </button>
+              )}
 
-              <button
-                onClick={() => setActiveTab('reviews')}
-                className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
-                  activeTab === 'reviews' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
-                }`}
-              >
-                <Star className="w-4 h-4 text-amber-500" />
-                <span>التقييمات والآراء ({reviews.length})</span>
-              </button>
+              {(isAdmin || permissions.canManagePhrases || permissions.canManageProducts) && (
+                <button
+                  onClick={() => setActiveTab('reviews')}
+                  className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
+                    activeTab === 'reviews' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
+                  }`}
+                >
+                  <Star className="w-4 h-4 text-amber-500" />
+                  <span>التقييمات والآراء ({reviews.length})</span>
+                </button>
+              )}
 
-              <button
-                onClick={() => setActiveTab('coupons')}
-                className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
-                  activeTab === 'coupons' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
-                }`}
-              >
-                <Percent className="w-4 h-4 text-emerald-500" />
-                <span>كوبونات الخصم ({coupons.length})</span>
-              </button>
+              {(isAdmin || permissions.canManageCoupons) && (
+                <button
+                  onClick={() => setActiveTab('coupons')}
+                  className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
+                    activeTab === 'coupons' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
+                  }`}
+                >
+                  <Percent className="w-4 h-4 text-emerald-500" />
+                  <span>كوبونات الخصم ({coupons.length})</span>
+                </button>
+              )}
 
-              <button
-                onClick={() => setActiveTab('shipping')}
-                className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
-                  activeTab === 'shipping' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
-                }`}
-              >
-                <Truck className="w-4 h-4 text-sky-500" />
-                <span>أسعار الشحن والمحافظات</span>
-              </button>
+              {isAdmin && (
+                <button
+                  onClick={() => setActiveTab('shipping')}
+                  className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
+                    activeTab === 'shipping' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
+                  }`}
+                >
+                  <Truck className="w-4 h-4 text-sky-500" />
+                  <span>أسعار الشحن والمحافظات</span>
+                </button>
+              )}
 
-              <button
-                onClick={() => setActiveTab('users')}
-                className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
-                  activeTab === 'users' ? 'bg-purple-700 text-white shadow' : 'text-charcoal hover:bg-gray-200'
-                }`}
-              >
-                <ShieldCheck className="w-4 h-4 text-purple-300" />
-                <span>إدارة الحسابات والصلاحيات (RBAC)</span>
-              </button>
+              {(isAdmin || permissions.canManageUsers) && (
+                <button
+                  onClick={() => setActiveTab('users')}
+                  className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
+                    activeTab === 'users' ? 'bg-purple-700 text-white shadow' : 'text-charcoal hover:bg-gray-200'
+                  }`}
+                >
+                  <ShieldCheck className="w-4 h-4 text-purple-300" />
+                  <span>إدارة الحسابات والصلاحيات (RBAC)</span>
+                </button>
+              )}
             </>
           )}
         </div>
@@ -2693,7 +2895,7 @@ export default function AdminDashboardModal({
 
               {/* FULL SCALE PRINT GRID ISOLATOR - ONLY SHOWN IN BROWSER PRINT PREVIEW */}
               {typeof document !== 'undefined' && createPortal(
-                <div id="morbido-print-portal" className="fixed inset-0 bg-white z-[99999999] p-8 text-black overflow-visible dir-rtl text-right">
+                <div id="morbido-print-portal" className="hidden print:block fixed inset-0 bg-white z-[99999999] p-8 text-black overflow-visible dir-rtl text-right">
                   <style dangerouslySetInnerHTML={{ __html: `
                     @media print {
                       /* Hide EVERYTHING on the page except our print portal */
@@ -6041,6 +6243,107 @@ export default function AdminDashboardModal({
                 </form>
               )}
 
+              {/* Edit User Role & Permissions Modal */}
+              {editingUserTarget && (
+                <form onSubmit={handleSaveEditUser} className="bg-purple-50/90 border-2 border-purple-300 rounded-2xl p-5 space-y-5 animate-in fade-in duration-200">
+                  <div className="flex justify-between items-center border-b border-purple-200 pb-3">
+                    <h4 className="font-black text-purple-950 text-sm sm:text-base flex items-center gap-2">
+                      <Edit className="w-5 h-5 text-purple-700" />
+                      <span>تعديل دور وصلاحيات الحساب ({editingUserTarget.name})</span>
+                    </h4>
+                    <button
+                      type="button"
+                      onClick={() => setEditingUserTarget(null)}
+                      className="text-gray-500 hover:text-gray-800 text-xs font-bold px-2 py-1 bg-white rounded-lg border border-gray-200 cursor-pointer"
+                    >
+                      إلغاء ✕
+                    </button>
+                  </div>
+
+                  <div>
+                    <label className="text-xs font-bold text-gray-800 block mb-1">نوع الدور / الصفة الوظيفية</label>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      {[
+                        { id: 'admin', label: '👑 مدير عام (Admin)', desc: 'وصول كامل لكافة الأقسام' },
+                        { id: 'staff', label: '👔 موظف مبيعات ومخازن', desc: 'حسب الصلاحيات أدناه' },
+                        { id: 'designer', label: '🎨 مصمم الموقع', desc: 'التحكم بالعبارات والهوية' },
+                        { id: 'customer', label: '👤 عميل مسجل', desc: 'متابعة طلبات العميل الشخصية' },
+                      ].map(role => (
+                        <button
+                          key={role.id}
+                          type="button"
+                          onClick={() => setEditUserRole(role.id as any)}
+                          className={`p-3 rounded-xl border text-right transition-all cursor-pointer ${
+                            editUserRole === role.id
+                              ? 'bg-purple-600 text-white border-purple-600 shadow-sm'
+                              : 'bg-white text-gray-800 border-purple-100 hover:bg-purple-50'
+                          }`}
+                        >
+                          <div className="font-extrabold text-xs">{role.label}</div>
+                          <div className={`text-[10px] mt-0.5 ${editUserRole === role.id ? 'text-purple-200' : 'text-gray-500'}`}>
+                            {role.desc}
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Permissions Checklist */}
+                  {editUserRole === 'staff' && (
+                    <div className="bg-white p-4 rounded-xl border border-purple-100 space-y-3">
+                      <h5 className="font-extrabold text-purple-900 text-xs flex items-center gap-1.5">
+                        <Lock className="w-4 h-4 text-purple-600" />
+                        <span>تحديد مهام وصلاحيات الشاشة والتحكم (Permissions Matrix):</span>
+                      </h5>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 text-xs font-bold text-gray-800">
+                        {[
+                          { key: 'canManageProducts', label: '📦 إضافة وتعديل المنتجات والمقاسات' },
+                          { key: 'canManageOrders', label: '🛍️ عرض وتغيير حالة الطلبات الواردة' },
+                          { key: 'canManageLabels', label: '🖨️ طباعة ملصقات الباركود والـ QR' },
+                          { key: 'canManageCoupons', label: '🎟️ إنشاء وإلغاء كوبونات الخصم' },
+                          { key: 'canManageWarranty', label: '🛡️ مراجعة واعتماد الضمان الرقمي' },
+                          { key: 'canManageUsers', label: '👥 إنشاء وتعديل حسابات الموظفين' },
+                          { key: 'canManagePhrases', label: '✍️ تعديل نصوص وعبارات الموقع' },
+                          { key: 'canManageExcel', label: '📊 رفع واستيراد ملفات الإكسل' },
+                        ].map(item => (
+                          <label key={item.key} className="flex items-center gap-2 bg-purple-50/50 p-2.5 rounded-lg border border-purple-100 cursor-pointer hover:bg-purple-50">
+                            <input
+                              type="checkbox"
+                              checked={Boolean((editUserPermissions as any)[item.key])}
+                              onChange={(e) => {
+                                setEditUserPermissions(prev => ({
+                                  ...prev,
+                                  [item.key]: e.target.checked
+                                }));
+                              }}
+                              className="w-4 h-4 text-purple-600 rounded focus:ring-purple-500 cursor-pointer"
+                            />
+                            <span>{item.label}</span>
+                          </label>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex justify-end gap-2 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setEditingUserTarget(null)}
+                      className="bg-gray-200 hover:bg-gray-300 text-gray-800 font-bold text-xs px-4 py-2 rounded-xl transition-all cursor-pointer"
+                    >
+                      إلغاء
+                    </button>
+                    <button
+                      type="submit"
+                      className="bg-purple-700 hover:bg-purple-800 text-white font-black text-xs px-6 py-2.5 rounded-xl shadow-md transition-all active:scale-95 cursor-pointer"
+                    >
+                      حفظ التعديلات والصلاحيات 💾
+                    </button>
+                  </div>
+                </form>
+              )}
+
               {/* Registered Users Table */}
               <div className="bg-white rounded-2xl border border-gray-200 p-5 space-y-4 shadow-sm">
                 <div className="flex justify-between items-center border-b border-gray-100 pb-3">
@@ -6099,13 +6402,21 @@ export default function AdminDashboardModal({
                               <div className="flex items-center justify-center gap-2">
                                 <button
                                   type="button"
+                                  onClick={() => handleStartEditUser(usr)}
+                                  className="bg-purple-100 hover:bg-purple-200 text-purple-900 text-[11px] font-bold px-2.5 py-1 rounded-lg transition-all cursor-pointer"
+                                  title="تعديل صفة وصلاحيات الحساب"
+                                >
+                                  ✏️ تعديل الصلاحيات
+                                </button>
+                                <button
+                                  type="button"
                                   onClick={() => {
                                     setResetUserPassTarget(usr);
                                     setResetUserNewPass('');
                                   }}
                                   className="bg-amber-100 hover:bg-amber-200 text-amber-900 text-[11px] font-bold px-2.5 py-1 rounded-lg transition-all cursor-pointer"
                                 >
-                                  🔑 تغيير كلمة المرور
+                                  🔑 كلمة المرور
                                 </button>
                                 <button
                                   type="button"

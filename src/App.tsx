@@ -38,7 +38,9 @@ import {
   subscribeToShippingConfig, 
   syncShippingConfigToSupabase, 
   subscribeToCoupons, 
-  syncCouponsToSupabase 
+  syncCouponsToSupabase,
+  subscribeToUsers,
+  fetchUsersFromSupabase
 } from './lib/supabase';
 
 const DEFAULT_PHRASES = {
@@ -247,6 +249,40 @@ export default function App() {
       }
     });
 
+    const unsubUsers = subscribeToUsers((dbUsers) => {
+      if (dbUsers && Array.isArray(dbUsers)) {
+        try {
+          localStorage.setItem('morbido_users', JSON.stringify(dbUsers));
+        } catch (e) {
+          console.error(e);
+        }
+
+        // Live Real-Time Permission & Role Sync for Logged-In User
+        setCurrentUser(prevUser => {
+          const session = prevUser || getCurrentUserSync();
+          if (!session) return null;
+          const fresh = dbUsers.find((u: any) => 
+            (session.id && u.id === session.id) || 
+            (session.phone && u.phone === session.phone) || 
+            (session.email && u.email === session.email)
+          );
+          if (fresh) {
+            const updatedUser: AppUser = {
+              ...session,
+              name: fresh.name || session.name,
+              role: fresh.role || session.role,
+              isAdmin: Boolean(fresh.isAdmin || fresh.role === 'admin'),
+              isDesigner: Boolean(fresh.isDesigner || fresh.role === 'designer'),
+              permissions: fresh.permissions || session.permissions,
+            };
+            localStorage.setItem('morbido_current_user', JSON.stringify(updatedUser));
+            return updatedUser;
+          }
+          return session;
+        });
+      }
+    });
+
     // Cross-tab real-time storage & BroadcastChannel sync
     const handleStorageChange = (e: StorageEvent) => {
       if (e.key === 'morbido_products' && e.newValue) {
@@ -265,6 +301,14 @@ export default function App() {
           }
         } catch (err) {}
       }
+      if (e.key === 'morbido_current_user' && e.newValue) {
+        try {
+          const parsed = JSON.parse(e.newValue);
+          if (parsed && typeof parsed === 'object') {
+            setCurrentUser(parsed);
+          }
+        } catch (err) {}
+      }
     };
     window.addEventListener('storage', handleStorageChange);
 
@@ -279,6 +323,9 @@ export default function App() {
           if (event.data?.type === 'PHRASES_UPDATED' && event.data.phrases) {
             setSitePhrases(event.data.phrases);
           }
+          if (event.data?.type === 'USER_PERMISSIONS_UPDATED' && event.data.user) {
+            setCurrentUser(event.data.user);
+          }
         };
       } catch (e) {}
     }
@@ -288,17 +335,21 @@ export default function App() {
       unsubPhrases();
       unsubShipping();
       unsubCoupons();
+      unsubUsers();
       window.removeEventListener('storage', handleStorageChange);
       if (bc) bc.close();
     };
   }, []);
 
-  // Direct prompt fetch from Supabase on page load (ensures all visitors see latest phrases)
+  // Direct prompt fetch from Supabase on page load (ensures all visitors see latest phrases and users)
   useEffect(() => {
     let cancelled = false;
-    const loadPhrasesFromDB = async () => {
+    const loadInitialDataFromDB = async () => {
       try {
-        const dbPhrases = await fetchSitePhrasesFromSupabase();
+        const [dbPhrases, dbUsers] = await Promise.all([
+          fetchSitePhrasesFromSupabase(),
+          fetchUsersFromSupabase()
+        ]);
         if (!cancelled && dbPhrases && Object.keys(dbPhrases).length > 0) {
           setSitePhrases(prev => {
             const merged = { ...prev, ...dbPhrases };
@@ -310,11 +361,41 @@ export default function App() {
             return merged;
           });
         }
+        if (!cancelled && dbUsers && Array.isArray(dbUsers) && dbUsers.length > 0) {
+          try {
+            localStorage.setItem('morbido_users', JSON.stringify(dbUsers));
+          } catch (e) {
+            console.error(e);
+          }
+          // Live Real-Time Permission & Role Sync for Logged-In User on Initial Load
+          setCurrentUser(prevUser => {
+            const session = prevUser || getCurrentUserSync();
+            if (!session) return null;
+            const fresh = dbUsers.find((u: any) => 
+              (session.id && u.id === session.id) || 
+              (session.phone && u.phone === session.phone) || 
+              (session.email && u.email === session.email)
+            );
+            if (fresh) {
+              const updatedUser: AppUser = {
+                ...session,
+                name: fresh.name || session.name,
+                role: fresh.role || session.role,
+                isAdmin: Boolean(fresh.isAdmin || fresh.role === 'admin'),
+                isDesigner: Boolean(fresh.isDesigner || fresh.role === 'designer'),
+                permissions: fresh.permissions || session.permissions,
+              };
+              localStorage.setItem('morbido_current_user', JSON.stringify(updatedUser));
+              return updatedUser;
+            }
+            return session;
+          });
+        }
       } catch (e) {
-        console.warn('Failed to fetch phrases from Supabase on load:', e);
+        console.warn('Failed to fetch initial data from Supabase on load:', e);
       }
     };
-    loadPhrasesFromDB();
+    loadInitialDataFromDB();
     return () => { cancelled = true; };
   }, []);
 

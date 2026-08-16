@@ -232,7 +232,7 @@ export default function Header({
                       <p className="text-xs font-bold text-charcoal truncate">{currentUser.name}</p>
                       <p className="text-[10px] text-muted-gray truncate mt-0.5">{currentUser.email}</p>
                     </div>
-                    {(currentUser.isAdmin || currentUser.isDesigner) && onOpenAdmin && (
+                    {(currentUser.isAdmin || currentUser.isDesigner || currentUser.role === 'staff' || currentUser.role === 'admin') && onOpenAdmin && (
                       <button
                         onClick={() => {
                           onOpenAdmin();
@@ -241,10 +241,13 @@ export default function Header({
                         className="w-full text-right px-4 py-2 text-xs text-[#004D95] hover:bg-[#004D95]/5 flex items-center gap-2 font-black border-b border-gray-100 transition-colors cursor-pointer"
                       >
                         <Shield className="w-4 h-4 text-[#004D95]" />
-                        <span>{currentUser.isDesigner ? 'لوحة تحكم المصمم' : 'لوحة التحكم للإدارة'}</span>
+                        <span>
+                          {currentUser.isDesigner ? 'لوحة تحكم المصمم' : 
+                           currentUser.role === 'staff' ? 'لوحة تحكم الموظف' : 'لوحة التحكم للإدارة'}
+                        </span>
                       </button>
                     )}
-                    {!currentUser.isAdmin && !currentUser.isDesigner && (
+                    {currentUser.role !== 'staff' && !currentUser.isAdmin && (
                       <button
                         onClick={() => {
                           onOpenProfile?.();
@@ -395,7 +398,7 @@ export default function Header({
           <div className="border-t border-border-light pt-4">
             {currentUser ? (
               <div className="space-y-3">
-                {(currentUser.isAdmin || currentUser.isDesigner) && onOpenAdmin && (
+                {(currentUser.isAdmin || currentUser.isDesigner || currentUser.role === 'staff' || currentUser.role === 'admin') && onOpenAdmin && (
                   <button
                     onClick={() => {
                       onOpenAdmin();
@@ -404,10 +407,13 @@ export default function Header({
                     className="w-full text-right p-3 bg-[#004D95]/10 text-[#004D95] rounded-xl flex items-center gap-2 font-black border border-[#004D95]/20 transition-all cursor-pointer"
                   >
                     <Shield className="w-5 h-5 text-primary" />
-                    <span>{currentUser.isDesigner ? 'دخول لوحة تحكم المصمم' : 'دخول لوحة تحكم الإدارة (الأدمن)'}</span>
+                    <span>
+                      {currentUser.isDesigner ? 'دخول لوحة تحكم المصمم' : 
+                       currentUser.role === 'staff' ? 'دخول لوحة تحكم الموظف' : 'دخول لوحة تحكم الإدارة (الأدمن)'}
+                    </span>
                   </button>
                 )}
-                {!currentUser.isAdmin && !currentUser.isDesigner && (
+                {currentUser.role !== 'staff' && !currentUser.isAdmin && (
                   <button
                     onClick={() => {
                       onOpenProfile?.();
