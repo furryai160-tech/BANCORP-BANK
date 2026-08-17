@@ -525,6 +525,9 @@ export default function App() {
           console.error('Error replacing browser state for warranty:', e);
         }
       }
+    }
+  }, []);
+
   // Handle Payment Return Callbacks (e.g. ?payment_success=true&order_id=FBO-XXXXXX or ?paid=true)
   useEffect(() => {
     const searchParams = new URLSearchParams(window.location.search);
