@@ -370,22 +370,23 @@ export default function UserProfileModal({
 
   const getPaymentBadge = (method: string, status: string) => {
     const isPaid = status === 'paid';
-    const methodText = method === 'fawaiterk' ? 'فيزا/كارت' : 'الدفع عند الاستلام';
     
     if (isPaid) {
       return (
-        <span className="inline-flex items-center gap-1 bg-green-100/60 text-green-800 px-2 py-0.5 rounded text-[10px] font-bold">
-          <span>{methodText}</span>
-          <span>•</span>
-          <span>مدفوع</span>
+        <span className="inline-flex items-center gap-1 bg-emerald-50 text-emerald-800 border border-emerald-300 px-2.5 py-0.5 rounded text-[11px] font-black">
+          <span>💳 تم الدفع أونلاين (فواتيرك) ✅</span>
+        </span>
+      );
+    } else if (method === 'fawaiterk') {
+      return (
+        <span className="inline-flex items-center gap-1 bg-amber-50 text-amber-900 border border-amber-300 px-2.5 py-0.5 rounded text-[11px] font-black">
+          <span>💳 بانتظار إتمام الدفع أونلاين ⏳</span>
         </span>
       );
     } else {
       return (
-        <span className="inline-flex items-center gap-1 bg-gray-100 text-gray-700 px-2 py-0.5 rounded text-[10px] font-bold">
-          <span>{methodText}</span>
-          <span>•</span>
-          <span>غير مدفوع</span>
+        <span className="inline-flex items-center gap-1 bg-blue-50 text-blue-900 border border-blue-300 px-2.5 py-0.5 rounded text-[11px] font-black">
+          <span>💵 الدفع عند الاستلام (كاش)</span>
         </span>
       );
     }

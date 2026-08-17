@@ -3302,16 +3302,19 @@ export default function AdminDashboardModal({
                           </span>
                         </div>
                         <div className="flex gap-1.5 items-center">
-                          <span className={`px-2 py-0.5 rounded text-[11px] font-bold ${
-                            o.paymentMethod === 'fawaiterk' ? 'bg-teal-50 text-teal-700 border border-teal-200' : 'bg-blue-50 text-blue-700 border border-blue-200'
-                          }`}>
-                            {o.paymentMethod === 'fawaiterk' ? '💳 فواتيرك' : '💵 كاش عند الاستلام'}
-                          </span>
-                          <span className={`px-2 py-0.5 rounded text-[11px] font-bold ${
-                            o.paymentStatus === 'paid' ? 'bg-green-100 text-green-800' : 'bg-amber-100 text-amber-800'
-                          }`}>
-                            {o.paymentStatus === 'paid' ? 'تم الدفع' : 'بانتظار الدفع'}
-                          </span>
+                          {o.paymentStatus === 'paid' ? (
+                            <span className="px-2.5 py-1 rounded-lg text-xs font-black bg-emerald-50 text-emerald-800 border border-emerald-300 flex items-center gap-1">
+                              💳 تم الدفع أونلاين ✅
+                            </span>
+                          ) : o.paymentMethod === 'fawaiterk' ? (
+                            <span className="px-2.5 py-1 rounded-lg text-xs font-black bg-amber-50 text-amber-900 border border-amber-300 flex items-center gap-1">
+                              💳 بانتظار إتمام الدفع أونلاين ⏳
+                            </span>
+                          ) : (
+                            <span className="px-2.5 py-1 rounded-lg text-xs font-black bg-blue-50 text-blue-900 border border-blue-300 flex items-center gap-1">
+                              💵 الدفع عند الاستلام (كاش)
+                            </span>
+                          )}
                         </div>
                       </div>
 
@@ -3388,16 +3391,20 @@ export default function AdminDashboardModal({
                           </div>
 
                           <div className="flex items-center gap-1.5">
-                            <span className="text-xs font-extrabold text-charcoal">حالة الدفع:</span>
-                            <span
-                              className={`text-xs font-black px-2.5 py-1 rounded-xl border flex items-center gap-1 ${
-                                o.paymentStatus === 'paid' 
-                                  ? 'bg-emerald-50 text-emerald-800 border-emerald-300' 
-                                  : 'bg-amber-50 text-amber-900 border-amber-300'
-                              }`}
-                            >
-                              {o.paymentStatus === 'paid' ? '✅ تم الدفع إلكترونياً' : '⏳ بانتظار الدفع'}
-                            </span>
+                            <span className="text-xs font-extrabold text-charcoal">طريقة وحالة الدفع:</span>
+                            {o.paymentStatus === 'paid' ? (
+                              <span className="text-xs font-black px-2.5 py-1 rounded-xl border flex items-center gap-1 bg-emerald-50 text-emerald-800 border-emerald-300">
+                                💳 تم الدفع أونلاين (فواتيرك) ✅
+                              </span>
+                            ) : o.paymentMethod === 'fawaiterk' ? (
+                              <span className="text-xs font-black px-2.5 py-1 rounded-xl border flex items-center gap-1 bg-amber-50 text-amber-900 border-amber-300">
+                                💳 بانتظار إتمام الدفع أونلاين ⏳
+                              </span>
+                            ) : (
+                              <span className="text-xs font-black px-2.5 py-1 rounded-xl border flex items-center gap-1 bg-blue-50 text-blue-900 border-blue-300">
+                                💵 الدفع عند الاستلام (كاش)
+                              </span>
+                            )}
                           </div>
                         </div>
 
