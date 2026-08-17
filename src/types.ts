@@ -11,6 +11,7 @@ export interface Product {
   specs?: Record<string, string>;
   sizes?: { size: string; price: number; oldPrice?: number }[];
   serialNumber?: string;
+  warrantyYears?: number;
 }
 
 export interface CartItem {
