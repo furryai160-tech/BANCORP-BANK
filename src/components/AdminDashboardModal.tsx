@@ -5185,6 +5185,90 @@ export default function AdminDashboardModal({
                   </div>
 
                   <h4 className="font-extrabold text-charcoal text-xs sm:text-sm border-b pb-2 text-primary flex items-center gap-1.5 justify-end mt-6">
+                    <span>🌐 روابط صفحات السوشيال ميديا والتواصل (Social Media)</span>
+                  </h4>
+                  <div className="space-y-3">
+                    <p className="text-[11px] text-muted-gray leading-relaxed bg-blue-50/60 p-2.5 rounded-xl border border-blue-100 text-blue-900">
+                      💡 <strong>ملاحظة:</strong> لن تظهر في الفوتر إلا الأيقونات التي تضع لها رابطاً هنا. إذا مسحت الرابط أو تركته فارغاً، ستختفي الأيقونة تلقائياً.
+                    </p>
+
+                    <div>
+                      <label className="text-xs font-bold text-gray-700 block mb-1 flex items-center gap-1.5 justify-end">
+                        <span>رابط صفحة فيسبوك (Facebook)</span>
+                        <span className="text-blue-600 font-bold">🟦</span>
+                      </label>
+                      <input
+                        type="url"
+                        value={phrasesForm.social_facebook !== undefined ? phrasesForm.social_facebook : 'https://www.facebook.com/morbido2022/'}
+                        onChange={(e) => handleUpdatePhraseValue('social_facebook', e.target.value)}
+                        placeholder="https://www.facebook.com/your-page"
+                        dir="ltr"
+                        className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-xs focus:ring-1 focus:ring-primary focus:bg-white text-left font-mono font-medium"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="text-xs font-bold text-gray-700 block mb-1 flex items-center gap-1.5 justify-end">
+                        <span>رابط حساب إنستجرام (Instagram)</span>
+                        <span className="text-pink-600 font-bold">📸</span>
+                      </label>
+                      <input
+                        type="url"
+                        value={phrasesForm.social_instagram || ''}
+                        onChange={(e) => handleUpdatePhraseValue('social_instagram', e.target.value)}
+                        placeholder="https://www.instagram.com/your-account (اتركه فارغاً للإخفاء)"
+                        dir="ltr"
+                        className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-xs focus:ring-1 focus:ring-primary focus:bg-white text-left font-mono font-medium"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="text-xs font-bold text-gray-700 block mb-1 flex items-center gap-1.5 justify-end">
+                        <span>رابط حساب تيك توك (TikTok)</span>
+                        <span className="text-cyan-600 font-bold">🎵</span>
+                      </label>
+                      <input
+                        type="url"
+                        value={phrasesForm.social_tiktok || ''}
+                        onChange={(e) => handleUpdatePhraseValue('social_tiktok', e.target.value)}
+                        placeholder="https://www.tiktok.com/@your-account (اتركه فارغاً للإخفاء)"
+                        dir="ltr"
+                        className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-xs focus:ring-1 focus:ring-primary focus:bg-white text-left font-mono font-medium"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="text-xs font-bold text-gray-700 block mb-1 flex items-center gap-1.5 justify-end">
+                        <span>رابط حساب تويتر / إكس (Twitter / X)</span>
+                        <span className="text-gray-800 font-bold">𝕏</span>
+                      </label>
+                      <input
+                        type="url"
+                        value={phrasesForm.social_twitter || ''}
+                        onChange={(e) => handleUpdatePhraseValue('social_twitter', e.target.value)}
+                        placeholder="https://x.com/your-account (اتركه فارغاً للإخفاء)"
+                        dir="ltr"
+                        className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-xs focus:ring-1 focus:ring-primary focus:bg-white text-left font-mono font-medium"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="text-xs font-bold text-gray-700 block mb-1 flex items-center gap-1.5 justify-end">
+                        <span>رابط قناة يوتيوب (YouTube)</span>
+                        <span className="text-red-600 font-bold">▶️</span>
+                      </label>
+                      <input
+                        type="url"
+                        value={phrasesForm.social_youtube || ''}
+                        onChange={(e) => handleUpdatePhraseValue('social_youtube', e.target.value)}
+                        placeholder="https://youtube.com/@your-channel (اتركه فارغاً للإخفاء)"
+                        dir="ltr"
+                        className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-xs focus:ring-1 focus:ring-primary focus:bg-white text-left font-mono font-medium"
+                      />
+                    </div>
+                  </div>
+
+                  <h4 className="font-extrabold text-charcoal text-xs sm:text-sm border-b pb-2 text-primary flex items-center gap-1.5 justify-end mt-6">
                     <span>عناوين صفحات أقسام المنتجات (Catalog Titles)</span>
                   </h4>
 

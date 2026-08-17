@@ -1,4 +1,4 @@
-import { Facebook, MapPin, PhoneCall, ShieldCheck, Mail, Truck } from 'lucide-react';
+import { Facebook, Instagram, Twitter, Youtube, MapPin, PhoneCall, ShieldCheck, Mail, Truck } from 'lucide-react';
 import MorbidoLogo from './MorbidoLogo';
 import { InfoTabType } from './InfoPagesModal';
 
@@ -7,9 +7,10 @@ interface FooterProps {
   onOpenWarranty: () => void;
   onOpenTracking?: () => void;
   onOpenInfoTab?: (tab: InfoTabType) => void;
+  sitePhrases?: Record<string, string>;
 }
 
-export default function Footer({ onCategoryChange, onOpenWarranty, onOpenTracking, onOpenInfoTab }: FooterProps) {
+export default function Footer({ onCategoryChange, onOpenWarranty, onOpenTracking, onOpenInfoTab, sitePhrases }: FooterProps) {
   const currentYear = new Date().getFullYear();
 
   const handleCategoryClick = (catId: string) => {
@@ -18,6 +19,13 @@ export default function Footer({ onCategoryChange, onOpenWarranty, onOpenTrackin
     const grid = document.getElementById('product-catalog');
     if (grid) grid.scrollIntoView({ behavior: 'smooth' });
   };
+
+  const phrases = sitePhrases || {};
+  const facebookUrl = phrases.social_facebook !== undefined ? phrases.social_facebook : 'https://www.facebook.com/morbido2022/';
+  const instagramUrl = phrases.social_instagram || '';
+  const tiktokUrl = phrases.social_tiktok || '';
+  const twitterUrl = phrases.social_twitter || phrases.social_x || '';
+  const youtubeUrl = phrases.social_youtube || '';
 
   return (
     <footer className="bg-[#0F1E2E] text-white pt-16 pb-24 md:pb-12 border-t-4 border-[#004D95]">
@@ -38,16 +46,70 @@ export default function Footer({ onCategoryChange, onOpenWarranty, onOpenTrackin
                 <span>جودة معتمدة ISO 9001:2015</span>
               </div>
             </div>
-            <div className="flex items-center gap-4 justify-start">
-              <a 
-                href="https://www.facebook.com/morbido2022/" 
-                target="_blank" 
-                rel="noreferrer"
-                className="w-10 h-10 rounded-full bg-[#1877F2]/20 hover:bg-[#1877F2] text-white flex items-center justify-center transition-all duration-300 shadow-sm border border-[#1877F2]/40"
-                title="صفحة فيسبوك الرسمية - موربيدو"
-              >
-                <Facebook className="w-5 h-5 fill-current" />
-              </a>
+
+            {/* Social Media Links (Shown only if a valid URL is provided) */}
+            <div className="flex items-center gap-3 justify-start flex-wrap pt-2">
+              {facebookUrl && facebookUrl.trim() !== '' && (
+                <a 
+                  href={facebookUrl} 
+                  target="_blank" 
+                  rel="noreferrer"
+                  className="w-10 h-10 rounded-full bg-[#1877F2]/20 hover:bg-[#1877F2] text-white flex items-center justify-center transition-all duration-300 shadow-sm border border-[#1877F2]/40 hover:scale-110"
+                  title="صفحة فيسبوك الرسمية - موربيدو"
+                >
+                  <Facebook className="w-5 h-5 fill-current" />
+                </a>
+              )}
+
+              {instagramUrl && instagramUrl.trim() !== '' && (
+                <a 
+                  href={instagramUrl} 
+                  target="_blank" 
+                  rel="noreferrer"
+                  className="w-10 h-10 rounded-full bg-gradient-to-tr from-[#F58529]/30 via-[#DD2A7B]/30 to-[#8134AF]/30 hover:from-[#F58529] hover:via-[#DD2A7B] hover:to-[#8134AF] text-white flex items-center justify-center transition-all duration-300 shadow-sm border border-pink-500/40 hover:scale-110"
+                  title="حساب إنستجرام الرسمي - موربيدو"
+                >
+                  <Instagram className="w-5 h-5" />
+                </a>
+              )}
+
+              {tiktokUrl && tiktokUrl.trim() !== '' && (
+                <a 
+                  href={tiktokUrl} 
+                  target="_blank" 
+                  rel="noreferrer"
+                  className="w-10 h-10 rounded-full bg-white/10 hover:bg-black text-white flex items-center justify-center transition-all duration-300 shadow-sm border border-white/20 hover:border-cyan-400 hover:scale-110"
+                  title="حساب تيك توك الرسمي - موربيدو"
+                >
+                  <svg className="w-5 h-5 fill-current" viewBox="0 0 24 24">
+                    <path d="M19.59 6.69a4.83 4.83 0 0 1-3.77-4.25V2h-3.45v13.67a2.89 2.89 0 0 1-5.2 1.74 2.89 2.89 0 0 1 2.31-4.64c.298-.002.595.042.88.13V9.4a6.33 6.33 0 0 0-1-.08A6.34 6.34 0 0 0 3 15.66a6.34 6.34 0 0 0 10.86 4.43c.57-.57.99-1.26 1.23-2.02.24-.76.36-1.56.36-2.37V8.59a8.28 8.28 0 0 0 4.14 1.13V6.27a4.85 4.85 0 0 1-.74-.03c-.26-.04-.51-.1-.76-.19v.64z"/>
+                  </svg>
+                </a>
+              )}
+
+              {twitterUrl && twitterUrl.trim() !== '' && (
+                <a 
+                  href={twitterUrl} 
+                  target="_blank" 
+                  rel="noreferrer"
+                  className="w-10 h-10 rounded-full bg-white/10 hover:bg-black text-white flex items-center justify-center transition-all duration-300 shadow-sm border border-white/20 hover:border-white/40 hover:scale-110"
+                  title="حساب تويتر / إكس الرسمي - موربيدو"
+                >
+                  <Twitter className="w-5 h-5 fill-current" />
+                </a>
+              )}
+
+              {youtubeUrl && youtubeUrl.trim() !== '' && (
+                <a 
+                  href={youtubeUrl} 
+                  target="_blank" 
+                  rel="noreferrer"
+                  className="w-10 h-10 rounded-full bg-red-600/20 hover:bg-red-600 text-white flex items-center justify-center transition-all duration-300 shadow-sm border border-red-500/40 hover:scale-110"
+                  title="قناة يوتيوب الرسمية - موربيدو"
+                >
+                  <Youtube className="w-5 h-5 fill-current" />
+                </a>
+              )}
             </div>
           </div>
 

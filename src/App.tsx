@@ -1262,6 +1262,7 @@ export default function App() {
           setInfoModalTab(tab);
           setIsInfoModalOpen(true);
         }}
+        sitePhrases={sitePhrases}
       />
 
       {/* --- Overlay Modals & Drawers --- */}
