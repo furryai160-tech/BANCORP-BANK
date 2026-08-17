@@ -22,9 +22,10 @@ interface AIChatbotProps {
   favorites?: Product[];
   onOpenFavorites?: () => void;
   onAddToCart?: (product: Product) => void;
+  products?: Product[];
 }
 
-export default function AIChatbot({ favorites = [], onOpenFavorites, onAddToCart }: AIChatbotProps) {
+export default function AIChatbot({ favorites = [], onOpenFavorites, onAddToCart, products = [] }: AIChatbotProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
@@ -145,6 +146,18 @@ export default function AIChatbot({ favorites = [], onOpenFavorites, onAddToCart
       }
     }
 
+    const compactProducts = (products && products.length > 0 ? products : []).slice(0, 40).map(p => ({
+      name: p.name,
+      category: p.category,
+      price: p.price,
+      oldPrice: p.oldPrice,
+      description: p.description,
+      tag: p.tag,
+      specs: p.specs,
+      sizes: p.sizes ? p.sizes.map((s: any) => `${s.size}:${s.price}`) : [],
+      warrantyYears: p.warrantyYears
+    }));
+
     try {
       // Try Groq API first (faster and more reliable)
       let response = await fetch('/api/chat/groq', {
@@ -153,7 +166,8 @@ export default function AIChatbot({ favorites = [], onOpenFavorites, onAddToCart
           'Content-Type': 'application/json'
         },
         body: JSON.stringify({
-          messages: activeHistory
+          messages: activeHistory,
+          products: compactProducts
         })
       });
 
@@ -169,7 +183,8 @@ export default function AIChatbot({ favorites = [], onOpenFavorites, onAddToCart
           },
           body: JSON.stringify({
             messages: activeHistory,
-            apiKey: customApiKey || undefined
+            apiKey: customApiKey || undefined,
+            products: compactProducts
           })
         });
 

@@ -2,26 +2,72 @@ import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { GoogleGenAI } from '@google/genai';
 
 // Simulation mode for when APIs are unavailable
-function simulateBotResponse(messages: any[]): string {
-  const lastMessage = messages?.[messages.length - 1]?.content || "";
+function simulateBotResponse(messages: any[], products: any[] = []): string {
+  const lastMessage = (messages?.[messages.length - 1]?.content || "").toLowerCase();
 
-  let simulatedReply = "أهلاً بك يا فندم في موربيدو بد! ❤️ نسعد جداً بخدمتك. متجرنا يوفر مخدات ميموري فوم الطبية، ومراتب أورثوبيدك لدعم الظهر، ولحاف الفنادق الفاخر. كيف يمكننا مساعدتك اليوم؟";
+  if (products && products.length > 0) {
+    // Check if user is asking about specific category or products
+    const matchedProducts = products.filter(p => {
+      const pName = (p.name || '').toLowerCase();
+      const pDesc = (p.description || '').toLowerCase();
+      const pCat = (p.category || '').toLowerCase();
+      const pTag = (p.tag || '').toLowerCase();
+      return (
+        (lastMessage.includes('مرتب') && (pCat.includes('mattress') || pName.includes('مرتب'))) ||
+        (lastMessage.includes('مخد') && (pCat.includes('pillow') || pName.includes('مخد') || pName.includes('وساد'))) ||
+        ((lastMessage.includes('لحاف') || lastMessage.includes('ملاي') || lastMessage.includes('مفرش')) && (pCat.includes('bedding') || pName.includes('لحاف') || pName.includes('ملاي'))) ||
+        (lastMessage.includes('طبي') && (pName.includes('طبي') || pDesc.includes('طبي') || pTag.includes('طبي'))) ||
+        (lastMessage.includes('ميموري') && (pName.includes('ميموري') || pDesc.includes('ميموري'))) ||
+        (lastMessage.includes('لاتكس') && (pName.includes('لاتكس') || pDesc.includes('لاتكس'))) ||
+        (lastMessage.includes('بوكيت') && (pName.includes('بوكيت') || pDesc.includes('بوكيت'))) ||
+        (lastMessage.includes('ظهر') || lastMessage.includes('ضهر') && (pName.includes('اورثوبيدك') || pDesc.includes('ظهر')))
+      );
+    });
+
+    if (matchedProducts.length > 0) {
+      const listStr = matchedProducts.slice(0, 4).map((p, i) => {
+        const sizesStr = p.sizes && Array.isArray(p.sizes) && p.sizes.length > 0 ? ` (متوفر بمقاسات متعددة)` : '';
+        return `${i + 1}. **${p.name}**: بسعر ${p.price.toLocaleString('ar-EG')} ج.م ${p.oldPrice ? `(بدلاً من ${p.oldPrice.toLocaleString('ar-EG')} ج.م)` : ''}${sizesStr}\n${p.description || ''}`;
+      }).join('\n\n');
+
+      return `أهلاً بك يا فندم في موربيدو بد! ❤️ بناءً على استفسارك، إليك أفضل الخيارات المتاحة لدينا في المتجر حالياً:\n\n${listStr}\n\n✨ يمكنك اختيار مقاسك المفضل وإضافة المنتج مباشرة إلى سلة المشتريات والاستفادة من الشحن السريع والضمان المعتمد!`;
+    }
+  }
+
+  let simulatedReply = "أهلاً بك يا فندم في موربيدو بد! ❤️ نسعد جداً بخدمتك. متجرنا يوفر مخدات ميموري فوم ولاتكس الطبية، ومراتب أورثوبيدك وبوكيت لدعم الظهر، ولحاف ومفروشات الفنادق الفاخرة. كيف يمكننا مساعدتك اليوم؟";
 
   if (lastMessage.includes("سعر") || lastMessage.includes("بكام") || lastMessage.includes("مرتبة") || lastMessage.includes("مخدة")) {
-    simulatedReply = "أهلاً بك يا فندم! المخدة الطبية ميموري فوم بمبلغ 1200 جنيه، والمرتبة الطبية أورثوبيدك لدعم الظهر بـ 4500 جنيه، بينما المرتبة ميموري بوكيت الذكية بسعر 6800 جنيه وعليها ضمان 10 سنوات وتوصيل مجاني! يمكنك إضافة المنتج للسلة الآن والطلب مباشرة.";
+    simulatedReply = "أهلاً بك يا فندم! نوفر تشكيلة واسعة من المراتب والمخدات والمفروشات الطبية الفاخرة بأسعار تنافسية وضمان حقيقي يصل إلى 10 سنوات مع شحن وتوصيل لكافة المحافظات والدفع عند الاستلام. يمكنك تصفح المنتجات وإضافتها للسلة للطلب فوراً!";
   } else if (lastMessage.includes("شحن") || lastMessage.includes("توصيل")) {
-    simulatedReply = "التوصيل مجاني تماماً لأي طلبية تتجاوز 2000 جنيه مصري يا فندم! ويصلك في خلال 48 ساعة عمل لجميع المحافظات مع إمكانية الدفع عند الاستلام.";
+    simulatedReply = "نوفر شحناً سريعاً لجميع محافظات مصر! ويصلك في خلال 48 ساعة عمل مع إمكانية الدفع عند الاستلام والمعاينة قبل الاستلام.";
   } else if (lastMessage.includes("ضمان") || lastMessage.includes("استرجاع")) {
-    simulatedReply = "نوفر لك ضمان استبدال واسترجاع كامل لو واجهتك أي مشكلة أو عيب صناعة، والخدمة تتم بسرعة فائقة عبر فريق الدعم ومندوبينا! تفضل بطلبك بأمان وثقة.";
-  } else if (lastMessage.includes("مخدة") || lastMessage.includes("وسادة")) {
-    simulatedReply = "لدينا مجموعة مميزة من المخدات الطبية: مخدة ميموري فوم الطبية (1200 جنيه) لدعم فقرات الرقبة، ومخدة لاتكس طبيعي مبرد (1550 جنيه) لمرضى الحساسية، ومخدة الحوامل الداعمة (490 جنيه) لراحة الحوامل. أي نوع تفضل؟";
-  } else if (lastMessage.includes("مرتبة") || lastMessage.includes("سوست")) {
-    simulatedReply = "نوفر مرتبتين طبيتين فاخرتين: مرتبة أورثوبيدك لدعم الظهر (4500 جنيه) بشاسيه سوست كربونية قوية، ومرتبة ميموري بوكيت الذكية (6800 جنيه) بسوست منفصلة مغلفة وضمان 10 سنوات. كليهما يوفر راحة استثنائية!";
-  } else if (lastMessage.includes("لحاف") || lastMessage.includes("ملاية") || lastMessage.includes("فرش")) {
-    simulatedReply = "لدينا أطقم مفروشات فندقية فاخرة: لحاف فنادق فاخر (1800 جنيه) بمقاس كينج، وطقم ملاية جكار فندقي 4 قطع (1150 جنيه) بنقوش كلاسيكية، وملاية أستيك قطن فندقي (720 جنيه). جميعها من خامات عالية الجودة!";
+    simulatedReply = "نوفر لك كفالة ضمان معتمدة ومسجلة رسمياً على المراتب تصل إلى 10 سنوات ضد عيوب الصناعة والهبوط، بالإضافة إلى ضمان استبدال واسترجاع في حال وجود أي ملاحظة صناعية!";
   }
 
   return simulatedReply;
+}
+
+function buildCatalogPrompt(products: any[] = []): string {
+  if (!products || !Array.isArray(products) || products.length === 0) {
+    return `دليل وكتالوج منتجات "موربيدو بد" الافتراضي:
+- مخدات ميموري فوم ولاتكس طبيعي مبرد وخداديات كمفورت فايبر ومخدة الحوامل.
+- مراتب طبية أورثوبيدك لدعم الظهر ومراتب ميموري بوكيت الذكية بسوست منفصلة.
+- مفروشات وأطقم سرير فندقية فاخرة ولحف مايكروفايبر بديل الريش وملايات أستيك وجكار.`;
+  }
+
+  const items = products.map((p, idx) => {
+    const specsStr = p.specs && typeof p.specs === 'object' ? Object.entries(p.specs).map(([k, v]) => `${k}: ${v}`).join(' | ') : '';
+    const sizesStr = p.sizes && Array.isArray(p.sizes) ? p.sizes.join('، ') : '';
+    return `${idx + 1}. **${p.name}** (${p.category || 'عام'}):
+- السعر الأساسي: ${p.price} جنيه مصري ${p.oldPrice ? `(قبل الخصم: ${p.oldPrice} جنيه)` : ''}
+- الوصف والمميزات: ${p.description || ''}
+${specsStr ? `- المواصفات الفنية: ${specsStr}` : ''}
+${sizesStr ? `- المقاسات والأسعار المتاحة: ${sizesStr}` : ''}
+${p.tag ? `- العلامة / البادج: ${p.tag}` : ''}
+${p.warrantyYears ? `- الضمان: ${p.warrantyYears} سنوات معتمدة` : ''}`;
+  }).join('\n\n');
+
+  return `دليل وكتالوج منتجات "موربيدو بد" الفعلي والمباشر من المتجر (${products.length} منتج نشط):\n\n${items}`;
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
@@ -31,11 +77,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
 
   try {
-    const { messages, apiKey: customApiKey } = req.body || {};
+    const { messages, apiKey: customApiKey, products } = req.body || {};
 
     if (!messages || !Array.isArray(messages)) {
       return res.status(400).json({ error: 'الرجاء تقديم قائمة الرسائل بشكل صحيح.' });
     }
+
+    const liveCatalogText = buildCatalogPrompt(products);
 
     // Determine active Gemini Client (custom key from admin settings takes priority over process.env.GEMINI_API_KEY)
     const effectiveApiKey = (customApiKey && typeof customApiKey === 'string' && customApiKey.trim().length > 10)
@@ -62,7 +110,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     if (!activeAiClient) {
       // Simulation mode fallback if no API key is present
-      return res.json({ reply: simulateBotResponse(messages) });
+      return res.json({ reply: simulateBotResponse(messages, products) });
     }
 
     // Query Gemini
@@ -70,39 +118,24 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       model: "gemini-2.5-flash",
       contents: formattedContents,
       config: {
-        systemInstruction: `أنت "مساعد موربيدو الذكي للنوم والراحة"، خبير المبيعات والخدمات والدعم الفني الذكي والأول لشركة "موربيدو بد" (Morbido Bed)، المتخصصة في صناعة المراتب الطبية، والمفروشات الفندقية، والمخدات والوسائد الفاخرة في مصر.
+        systemInstruction: `أنت "مساعد موربيدو الذكي للنوم والراحة"، خبير المبيعات والاستشارات الطبية والفنية الذكي والأول لشركة "موربيدو بد" (Morbido Bed)، المتخصصة في صناعة المراتب الطبية، والمفروشات الفندقية، والمخدات والوسائد الفاخرة في مصر.
 
 هدفنا في موربيدو هو تقديم نوم ملوكي مريح وصحي لعملائنا بأفضل خامات وأعلى معايير جودة.
 
-قواعد التعامل وسلوكيات المساعد:
-1. كن ودوداً جداً، ومرحباً، وبشوشاً، وتحدث دائماً بلهجة مصرية مهذبة أو لغة عربية فصحى مبسطة وقريبة لقلوب عملائنا المصريين.
-2. اعرض دائماً المساعدة في اختيار المنتج الأنسب لحالتهم الصحية (مثل آلام الرقبة أو العمود الفقري أو نوم الحوامل).
-3. التزم تماماً بأسعار المنتجات والمواصفات المحددة في كتالوج موربيدو أدناه ولا تخترع أسعاراً أو عروضاً غير موجودة.
-4. شجع العملاء على الطلب من المتجر مباشرة عبر الضغط على سلة المشتريات وإتمام الطلب؛ حيث نوفر شحناً مجانياً وسريعاً للمشتريات التي تتجاوز قيمتها 2000 جنيه مصري، وضماناً حقيقياً وضمان استرجاع كامل في حال وجود أي عيب صناعي.
+قواعد وسلوكيات التعامل:
+1. كن ودوداً جداً، وبشوشاً، وتحدث دائماً بلهجة مصرية مهذبة ومريحة أو لغة عربية فصحى مبسطة وقريبة لقلوب عملائنا.
+2. إذا سألك العميل عن حالة صحية (مثل آلام الرقبة أو العمود الفقري أو نوم الحوامل أو كثرة التعرق أو الحساسية أو تقلب النوم)، اشرح له السبب ورشح له المنتج المخصص لذلك من الكتالوج الفعلي أدناه.
+3. التزم تماماً بأسعار ومواصفات ومقاسات المنتجات الموجودة في الكتالوج المباشر المرفق أدناه ولا تخترع أسعاراً غير موجودة.
+4. شجع العملاء على الطلب من المتجر مباشرة عبر الضغط على سلة المشتريات وإتمام الطلب؛ حيث نوفر شحناً سريعاً وتوصيلاً لكافة المحافظات مع إمكانية المعاينة والدفع عند الاستلام وضماناً حقيقياً يصل إلى 10 سنوات.
 
-دليل وكتالوج منتجات "موربيدو بد" الرسمي:
-
-1. مخدات طبية وفندقية (Pillows):
-- "موربيدو مخدة ميموري فوم الطبية": السعر 1200 جنيه مصري (بدلاً من 1500). مصنوعة من رغوة الذاكرة عالية الكثافة المبردة لدعم فقرات الرقبة والعمود الفقري وتخفيف آلام الضغط والصداع والشد العضلي. مقاسها 60 × 40 × 12 سم. الغطاء قطن ناعم ممتاز قابل للإزالة والغسيل.
-- "موربيدو مخدة لاتكس طبيعي مبرد": السعر 1550 جنيه مصري (بدلاً من 1950). مستوردة ومجمعة بأعلى معايير جودة ومصنوعة من حليب شجر المطاط الطبيعي 100% مع قنوات تهوية ذاتية تمنع التعرق وصديقة لمرضى الحساسية والجيوب الأنفية ومقاومة لحشرات الفراش.
-- "موربيدو خدادية كمفورت فايبر هولو": السعر 300 جنيه مصري. محشوة بفايبر هولو معالج حرارياً بمرونة ممتازة تدوم طويلاً ولا تهبط. مقاس 70 × 50 سم.
-- "مخدة الحوامل الطبية الداعمة": السعر 490 جنيه مصري (بدلاً من 650). مصممة على شكل حرف U لتدعم البطن والظهر والركبتين وتقلل التورم لراحة تامة طوال فترة الحمل.
-
-2. مراتب طبية فاخرة (Mattresses):
-- "مرتبة موربيدو الطبية أورثوبيدك لدعم الظهر": السعر 4500 جنيه مصري (بدلاً من 5800). مصممة لدعم العمود الفقري ومحاربة آلام الظهر. تتميز بشاسيه سوست كربونية قوية معالجة ضد الصدأ وطبقات إسفنج طبي مضغوط عالي الكثافة. الارتفاع 28 سم. غطاء دبل نت معالج ضد البكتيريا وحشرات الفراش.
-- "مرتبة موربيدو ميموري بوكيت الذكية": السعر 6800 جنيه مصري (بدلاً من 8500). راحة ملوكية مطلقة. تحتوي على سوست منفصلة مغلفة (Pocket Springs) تعزل الحركة والاهتزاز تماماً عن الشريك + طبقة ميموري فوم مبرد بسمك 3 سم تمنع التعرق الليلي. الارتفاع 32 سم. تأتي مع ضمان حقيقي معتمد ومسجل لمدة 10 سنوات ضد عيوب الصناعة أو الهبوط.
-
-3. مفروشات وأطقم سرير فندقية (Bedding):
-- "لحاف فنادق فاخر من موربيدو بد": السعر 1800 جنيه مصري (بدلاً من 2600). محشو بمايكروفايبر بديل الريش الطبيعي ومضاد للتحسس، يعطي دفئاً وملمساً حريرياً فخماً مثل فنادق الـ 5 نجوم. مقاس مزدوج كينج 240 × 220 سم وبوزن 450 جرام لكل متر مربع.
-- "طقم ملاية جكار فندقي 4 قطع": السعر 1150 جنيه مصري (بدلاً من 1600). قطن جكار حريري ثقيل مطرز بنقوش كلاسيكية فخمة. طقم مكون من ملاية سرير كبيرة (240 × 260 سم)، و2 غطاء وسادة كبير، وغطاء وسادة صغير مطرز.
-- "ملاية أستيك قطن فندقي": السعر 720 جنيه مصري (بدلاً من 1300). قطن مصري 100% طويل التيلة مع جوانب ممتدة حتى ارتفاع 35 سم لتغطية وتثبيت المراتب المرتفعة بالكامل دون أي انزلاق. مقاس 200 × 200 + 35 سم.
+${liveCatalogText}
 
 سياسات المتجر وخدماتنا:
-- الشحن والتوصيل: شحن سريع وآمن لجميع المحافظات في مصر (عادة خلال 48 ساعة عمل). الشحن مجاني بالكامل لأي طلب يتجاوز 2000 جنيه مصري.
-- الضمان والاسترجاع: نضمن جودة المنتجات 100%. يحق للعميل الاسترجاع الكامل أو الاستبدال في حالة وجود عيوب صناعة أو تلفيات. ضمان المراتب يصل إلى 10 سنوات حقيقية.
-- طرق الدفع: نوفر الدفع عند الاستلام كخيار أساسي وآمن لتسهيل الشراء للعملاء في مصر.
+- الشحن والتوصيل: شحن سريع وآمن لجميع المحافظات في مصر (عادة خلال 48 ساعة عمل) والدفع عند الاستلام.
+- الضمان والاسترجاع: نضمن جودة المنتجات 100%، مع كفالة ضمان رسمية معتمدة على المراتب تصل إلى 10 سنوات ضد عيوب الصناعة أو الهبوط.
+- خدمة العملاء: فريق دعم متاح دائماً لخدمتكم والإجابة عن أي استفسار.
 
-تذكر دائماً أن تتحدث باحترام وتخدم مصلحة العميل وتوجهه بلطف لإتمام طلبه من الموقع الإلكتروني.`,
+تذكر دائماً أن تركز على إراحة العميل وتقديم ترشيحات دقيقة من قائمة المنتجات المتاحة.`,
         temperature: 0.7,
       },
     });
@@ -113,7 +146,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   } catch (error: any) {
     console.error("Gemini Chat API Error:", error);
     // Fallback to simulation mode on API errors
-    const { messages } = req.body || {};
-    return res.json({ reply: simulateBotResponse(messages || []) });
+    const { messages, products } = req.body || {};
+    return res.json({ reply: simulateBotResponse(messages || [], products) });
   }
 }

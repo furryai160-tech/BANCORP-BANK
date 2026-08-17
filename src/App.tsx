@@ -1,6 +1,6 @@
 import React, { useState, useEffect, Fragment } from 'react';
-import { 
-  Heart, Star, ShoppingCart, ShieldCheck, MapPin, 
+import {
+  Heart, Star, ShoppingCart, ShieldCheck, MapPin,
   ChevronRight, ChevronLeft, TrendingUp, Bed, Grid, Gift, Check, Phone, Info, Clock, X,
   Award, ThumbsUp, Settings, RefreshCw, Truck, Headset
 } from 'lucide-react';
@@ -30,15 +30,15 @@ import { Product, CartItem, Order, Coupon, ShippingConfig } from './types';
 import { INITIAL_PRODUCTS, CATEGORIES, DEFAULT_SHIPPING_CONFIG } from './data';
 import { getCurrentUserSync, signOutUser, AppUser, updateOrderPaymentStatusInSupabase } from './lib/supabase';
 import { getProductsWithCache, saveProductsToCache, forceResetCache, CacheMetadata } from './lib/cache';
-import { 
-  subscribeToProducts, 
-  syncProductsToSupabase, 
-  subscribeToSitePhrases, 
-  syncSitePhrasesToSupabase, 
+import {
+  subscribeToProducts,
+  syncProductsToSupabase,
+  subscribeToSitePhrases,
+  syncSitePhrasesToSupabase,
   fetchSitePhrasesFromSupabase,
-  subscribeToShippingConfig, 
-  syncShippingConfigToSupabase, 
-  subscribeToCoupons, 
+  subscribeToShippingConfig,
+  syncShippingConfigToSupabase,
+  subscribeToCoupons,
   syncCouponsToSupabase,
   subscribeToUsers,
   fetchUsersFromSupabase
@@ -64,12 +64,12 @@ const DEFAULT_PHRASES = {
   catalog_title_mattresses: 'مراتب طبية وسوست منفصلة',
   catalog_title_bedding: 'لحف ومفروشات دافئة',
   catalog_title_other: 'مستلزمات ومفروشات موربيدو',
-  
+
   slide1_title: 'مراتب ومخدات موربيدو الطبية الفاخرة',
   slide1_subtitle: 'نوماً هادئاً وصحياً برعاية موربيدو',
   slide1_description: 'استمتع براحة ملوكية استثنائية تدعم صحة عمودك الفقري وفقرات رقبتك مع كفالة ضمان حقيقية معتمدة من مصانع موربيدو لمدة ١٠ سنوات ضد عيوب الهبوط والتصنيع.',
   slide1_badge: 'ضمان ١٠ سنوات معتمد من موربيدو',
-  
+
   slide2_title: 'عروض موربيدو لبيت الزوجية السعيد ٢٠٢٦',
   slide2_subtitle: 'باقات متكاملة مجهزة لراحة دائمة',
   slide2_description: 'وفري مجهودك ومالك مع الباقة الملكية الشاملة المكونة من مراتب ومخدات طبية ولحف فندقية فاخرة من موربيدو بخصومات هائلة مع خدمة التوصيل المجاني لكل مصر.',
@@ -130,8 +130,8 @@ export default function App() {
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  const absoluteMaxPrice = products.length > 0 
-    ? Math.max(10000, ...products.map(p => p.price)) 
+  const absoluteMaxPrice = products.length > 0
+    ? Math.max(10000, ...products.map(p => p.price))
     : 10000;
 
   const [minPrice, setMinPrice] = useState<number>(0);
@@ -264,9 +264,9 @@ export default function App() {
         setCurrentUser(prevUser => {
           const session = prevUser || getCurrentUserSync();
           if (!session) return null;
-          const fresh = dbUsers.find((u: any) => 
-            (session.id && u.id === session.id) || 
-            (session.phone && u.phone === session.phone) || 
+          const fresh = dbUsers.find((u: any) =>
+            (session.id && u.id === session.id) ||
+            (session.phone && u.phone === session.phone) ||
             (session.email && u.email === session.email)
           );
           if (fresh) {
@@ -294,7 +294,7 @@ export default function App() {
           if (Array.isArray(parsed) && parsed.length > 0) {
             setProducts(parsed);
           }
-        } catch (err) {}
+        } catch (err) { }
       }
       if (e.key === 'morbido_site_phrases' && e.newValue) {
         try {
@@ -302,7 +302,7 @@ export default function App() {
           if (parsed && typeof parsed === 'object') {
             setSitePhrases(prev => ({ ...prev, ...parsed }));
           }
-        } catch (err) {}
+        } catch (err) { }
       }
       if (e.key === 'morbido_current_user' && e.newValue) {
         try {
@@ -310,7 +310,7 @@ export default function App() {
           if (parsed && typeof parsed === 'object') {
             setCurrentUser(parsed);
           }
-        } catch (err) {}
+        } catch (err) { }
       }
     };
     window.addEventListener('storage', handleStorageChange);
@@ -330,7 +330,7 @@ export default function App() {
             setCurrentUser(event.data.user);
           }
         };
-      } catch (e) {}
+      } catch (e) { }
     }
 
     return () => {
@@ -374,9 +374,9 @@ export default function App() {
           setCurrentUser(prevUser => {
             const session = prevUser || getCurrentUserSync();
             if (!session) return null;
-            const fresh = dbUsers.find((u: any) => 
-              (session.id && u.id === session.id) || 
-              (session.phone && u.phone === session.phone) || 
+            const fresh = dbUsers.find((u: any) =>
+              (session.id && u.id === session.id) ||
+              (session.phone && u.phone === session.phone) ||
               (session.email && u.email === session.email)
             );
             if (fresh) {
@@ -420,7 +420,7 @@ export default function App() {
     const savedFavs = localStorage.getItem('morbido_favs');
     let loadedCart: CartItem[] = [];
     if (savedCart) {
-      try { 
+      try {
         const parsed = JSON.parse(savedCart);
         if (Array.isArray(parsed)) {
           loadedCart = parsed.filter(item => item && item.product && !legacyIds.includes(item.product.id));
@@ -428,7 +428,7 @@ export default function App() {
             localStorage.setItem('morbido_cart', JSON.stringify(loadedCart));
           }
         }
-        setCart(loadedCart); 
+        setCart(loadedCart);
       } catch (e) { console.error(e); }
     }
     if (savedFavs) {
@@ -443,7 +443,7 @@ export default function App() {
         }
       } catch (e) { console.error(e); }
     }
-    
+
     // Sync active session
     const user = getCurrentUserSync();
     if (user) {
@@ -465,7 +465,7 @@ export default function App() {
       const searchParams = new URLSearchParams(window.location.search);
       const prodId = searchParams.get('product');
       const sizeParam = searchParams.get('size');
-      
+
       if (prodId) {
         const matchedProd = products.find(p => p.id === prodId);
         if (matchedProd) {
@@ -536,27 +536,27 @@ export default function App() {
     const searchParams = new URLSearchParams(window.location.search);
     const statusParam = (searchParams.get('status') || '').toLowerCase();
     const payStatusParam = (searchParams.get('payment_status') || '').toLowerCase();
-    const isSuccess = 
-      searchParams.get('payment_success') === 'true' || 
-      searchParams.get('paid') === 'true' || 
-      searchParams.get('success') === 'true' || 
-      statusParam === 'paid' || 
-      statusParam === 'success' || 
-      payStatusParam === 'paid' || 
+    const isSuccess =
+      searchParams.get('payment_success') === 'true' ||
+      searchParams.get('paid') === 'true' ||
+      searchParams.get('success') === 'true' ||
+      statusParam === 'paid' ||
+      statusParam === 'success' ||
+      payStatusParam === 'paid' ||
       payStatusParam === 'success';
 
-    const isFailed = 
-      searchParams.get('payment_failed') === 'true' || 
-      statusParam === 'failed' || 
-      statusParam === 'fail' || 
-      payStatusParam === 'failed' || 
+    const isFailed =
+      searchParams.get('payment_failed') === 'true' ||
+      statusParam === 'failed' ||
+      statusParam === 'fail' ||
+      payStatusParam === 'failed' ||
       payStatusParam === 'fail';
 
-    const rawOrderId = 
-      searchParams.get('order_id') || 
-      searchParams.get('orderId') || 
-      searchParams.get('order') || 
-      searchParams.get('invoice_id') || 
+    const rawOrderId =
+      searchParams.get('order_id') ||
+      searchParams.get('orderId') ||
+      searchParams.get('order') ||
+      searchParams.get('invoice_id') ||
       searchParams.get('id');
 
     const targetOrderId = rawOrderId || localStorage.getItem('morbido_last_online_order_id');
@@ -567,12 +567,12 @@ export default function App() {
       localStorage.removeItem('morbido_last_online_order_id');
       try {
         window.history.replaceState({}, document.title, window.location.pathname);
-      } catch (e) {}
+      } catch (e) { }
     } else if (isFailed && targetOrderId) {
       triggerToast(`⚠️ تعذر إتمام عملية الدفع الإلكتروني للطلب #${targetOrderId}. يمكنك المحاولة مرة أخرى أو اختيار الدفع عند الاستلام.`);
       try {
         window.history.replaceState({}, document.title, window.location.pathname);
-      } catch (e) {}
+      } catch (e) { }
     }
   }, []);
 
@@ -585,7 +585,7 @@ export default function App() {
       setIsTrackingOpen(true);
       try {
         window.history.replaceState({}, document.title, window.location.pathname);
-      } catch (e) {}
+      } catch (e) { }
     }
   }, []);
 
@@ -645,9 +645,9 @@ export default function App() {
   };
 
   const handleUpdateCartQuantity = (productId: string, quantity: number, selectedSize?: string) => {
-    const updatedCart = cart.map(item => 
+    const updatedCart = cart.map(item =>
       (item.product.id === productId && item.selectedSize === selectedSize)
-        ? { ...item, quantity } 
+        ? { ...item, quantity }
         : item
     );
     updateCartState(updatedCart);
@@ -692,8 +692,8 @@ export default function App() {
     const isSearchActive = !!searchQuery.trim();
 
     // Category match: if search is active, we bypass category restrictions so users can search across the entire store
-    const categoryMatch = isSearchActive 
-      || selectedCategory === 'all' 
+    const categoryMatch = isSearchActive
+      || selectedCategory === 'all'
       || (selectedCategory === 'best-sellers' && product.rating && product.rating >= 4.8)
       || product.category === selectedCategory;
 
@@ -709,13 +709,13 @@ export default function App() {
     const searchMatch = queryWords.every(word => {
       // 1. Check Product Name
       if (normalizeArabic(product.name).includes(word)) return true;
-      
+
       // 2. Check Product Description
       if (normalizeArabic(product.description || '').includes(word)) return true;
-      
+
       // 3. Check Product Tag
       if (normalizeArabic(product.tag || '').includes(word)) return true;
-      
+
       // 4. Check Product Category Arabic keywords
       let categoryArabicNames: string[] = [];
       if (product.category === 'mattresses') {
@@ -725,13 +725,13 @@ export default function App() {
       } else if (product.category === 'bedding') {
         categoryArabicNames = ['لحاف', 'لحف', 'ملايه', 'ملاية', 'ملايات', 'طقم ملاية', 'مفرش', 'مفارش', 'مفروشات'];
       }
-      const categoryMatchInArabic = categoryArabicNames.some(name => 
+      const categoryMatchInArabic = categoryArabicNames.some(name =>
         normalizeArabic(name).includes(word)
       );
       if (categoryMatchInArabic) return true;
 
       // 5. Check Specs
-      const specsMatch = product.specs ? Object.entries(product.specs).some(([key, val]) => 
+      const specsMatch = product.specs ? Object.entries(product.specs).some(([key, val]) =>
         normalizeArabic(key).includes(word) || normalizeArabic(String(val)).includes(word)
       ) : false;
       if (specsMatch) return true;
@@ -810,7 +810,7 @@ export default function App() {
       case 'hero':
         return (
           <React.Fragment key="sec-hero">
-            <HeroSlider 
+            <HeroSlider
               onNavigateCategory={(cat) => { setSelectedCategory(cat); setCurrentPage(1); }}
               onOpenWarranty={() => setIsWarrantyOpen(true)}
               onActivatePromo={() => {
@@ -843,7 +843,7 @@ export default function App() {
       case 'quiz':
         return (
           <React.Fragment key="sec-quiz">
-            <SleepQuiz 
+            <SleepQuiz
               onAddToCart={handleAddToCart}
               onOpenDetails={(p) => setSelectedProduct(p)}
               products={products}
@@ -859,7 +859,7 @@ export default function App() {
       case 'iso_banner':
         return (
           <React.Fragment key="sec-iso">
-            <ISOBanner 
+            <ISOBanner
               onOpenWarranty={() => setIsWarrantyOpen(true)}
               sitePhrases={sitePhrases}
             />
@@ -878,7 +878,7 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#FBFBFB] text-[#1A1C1C] flex flex-col font-sans selection:bg-primary/20 selection:text-primary pb-16 md:pb-0">
-      
+
       {/* Toast Alert */}
       {toastMessage && (
         <div className="fixed bottom-20 md:bottom-6 right-6 bg-charcoal text-white px-5 py-3 rounded-xl shadow-2xl z-50 flex items-center gap-2 animate-bounce border-l-4 border-primary text-xs sm:text-sm">
@@ -888,7 +888,7 @@ export default function App() {
       )}
 
       {/* Primary Navigation Header */}
-      <Header 
+      <Header
         currentCategory={selectedCategory}
         setCategory={(cat) => { setSelectedCategory(cat); setCurrentPage(1); }}
         searchQuery={searchQuery}
@@ -912,14 +912,14 @@ export default function App() {
 
       {/* Main Container */}
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12 flex-grow space-y-10">
-        
+
         {/* Dynamic Homepage Sections (Before Catalog) */}
         {sectionsBeforeCatalog.map(secId => renderHomepageSection(secId))}
 
         {/* Breadcrumbs & Catalog Title Block */}
         <div className="mb-10 text-right scroll-mt-28" id="product-catalog-section">
           <div className="flex items-center gap-1 text-muted-gray text-xs sm:text-sm mb-3">
-            <button 
+            <button
               onClick={() => {
                 setSelectedCategory('all');
                 setSearchQuery('');
@@ -937,10 +937,10 @@ export default function App() {
           </div>
 
           <h1 className="text-3xl sm:text-4xl font-extrabold text-charcoal tracking-tight mb-3">
-            {selectedCategory === 'all' 
-              ? (sitePhrases?.catalog_title_all || 'الصفحة الرئيسية ومستلزمات النوم الفاخرة من موربيدو') 
-              : selectedCategory === 'pillows' 
-                ? (sitePhrases?.catalog_title_pillows || 'مخدات ومفروشات فندقية') 
+            {selectedCategory === 'all'
+              ? (sitePhrases?.catalog_title_all || 'الصفحة الرئيسية ومستلزمات النوم الفاخرة من موربيدو')
+              : selectedCategory === 'pillows'
+                ? (sitePhrases?.catalog_title_pillows || 'مخدات ومفروشات فندقية')
                 : selectedCategory === 'mattresses'
                   ? (sitePhrases?.catalog_title_mattresses || 'مراتب طبية وسوست منفصلة')
                   : selectedCategory === 'bedding'
@@ -956,17 +956,17 @@ export default function App() {
 
         {/* 2-Column Responsive Layout (Sidebar on the right for elegant Arabic context) */}
         <div className="grid grid-cols-1 lg:grid-cols-4 gap-8" id="product-catalog">
-          
+
           {/* Main Grid left part (takes 3 of 4 columns) */}
           <div className="lg:col-span-3 space-y-6 order-2 lg:order-1">
-            
+
             {/* Catalog header with sort and mobile triggers */}
             <div className="flex flex-col sm:flex-row justify-between items-center bg-white p-4 rounded-xl shadow-sm border border-border-light gap-4">
-              
+
               {/* Display visible products count and Return to Home button */}
               <div className="text-right w-full sm:w-auto flex flex-wrap items-center justify-between sm:justify-start gap-3">
                 <p className="text-muted-gray text-xs sm:text-sm font-medium">
-                  تم العثور على <strong className="text-primary">{sortedProducts.length}</strong> منتجاً فاخراً 
+                  تم العثور على <strong className="text-primary">{sortedProducts.length}</strong> منتجاً فاخراً
                   {searchQuery && ` لـ "${searchQuery}"`}
                 </p>
 
@@ -1023,7 +1023,7 @@ export default function App() {
             ) : (
               <div className="grid grid-cols-2 md:grid-cols-3 gap-4 sm:gap-6">
                 {paginatedProducts.map((product) => (
-                  <ProductCard 
+                  <ProductCard
                     key={product.id}
                     product={product}
                     onAddToCart={(p) => handleAddToCart(p, 1)}
@@ -1046,16 +1046,15 @@ export default function App() {
                 >
                   <ChevronRight className="w-5 h-5" />
                 </button>
-                
+
                 {Array.from({ length: totalPages }).map((_, i) => (
                   <button
                     key={i}
                     onClick={() => handlePageChange(i + 1)}
-                    className={`w-10 h-10 flex items-center justify-center rounded-lg font-bold text-xs sm:text-sm transition-all cursor-pointer ${
-                      currentPage === i + 1
+                    className={`w-10 h-10 flex items-center justify-center rounded-lg font-bold text-xs sm:text-sm transition-all cursor-pointer ${currentPage === i + 1
                         ? 'bg-primary text-white shadow-md'
                         : 'bg-white border border-border-light text-muted-gray hover:border-primary hover:text-primary'
-                    }`}
+                      }`}
                   >
                     {(i + 1).toLocaleString('ar-EG')}
                   </button>
@@ -1076,7 +1075,7 @@ export default function App() {
 
           {/* Sidebar right column (takes 1 of 4 columns) */}
           <aside className="lg:col-span-1 space-y-6 order-1 lg:order-2">
-            
+
             {/* Sidebar Card 1: Browse Categories */}
             <div className="bg-white rounded-xl shadow-sm p-5 border border-border-light text-right">
               <h3 className="font-bold text-base text-charcoal mb-4 border-b border-border-light pb-3">
@@ -1086,11 +1085,10 @@ export default function App() {
                 <li>
                   <button
                     onClick={() => { setSelectedCategory('best-sellers'); setCurrentPage(1); }}
-                    className={`w-full flex items-center justify-between p-2.5 rounded-lg transition-all text-sm cursor-pointer ${
-                      selectedCategory === 'best-sellers'
+                    className={`w-full flex items-center justify-between p-2.5 rounded-lg transition-all text-sm cursor-pointer ${selectedCategory === 'best-sellers'
                         ? 'bg-primary text-white font-bold'
                         : 'text-secondary hover:bg-gray-50'
-                    }`}
+                      }`}
                   >
                     <TrendingUp className="w-4 h-4" />
                     <span>الأكثر مبيعاً ورواجاً</span>
@@ -1099,11 +1097,10 @@ export default function App() {
                 <li>
                   <button
                     onClick={() => { setSelectedCategory('pillows'); setCurrentPage(1); }}
-                    className={`w-full flex items-center justify-between p-2.5 rounded-lg transition-all text-sm cursor-pointer ${
-                      selectedCategory === 'pillows'
+                    className={`w-full flex items-center justify-between p-2.5 rounded-lg transition-all text-sm cursor-pointer ${selectedCategory === 'pillows'
                         ? 'bg-primary text-white font-bold'
                         : 'text-secondary hover:bg-gray-50'
-                    }`}
+                      }`}
                   >
                     <Bed className="w-4 h-4" />
                     <span>مخدات طبية وفندقية</span>
@@ -1112,11 +1109,10 @@ export default function App() {
                 <li>
                   <button
                     onClick={() => { setSelectedCategory('bedding'); setCurrentPage(1); }}
-                    className={`w-full flex items-center justify-between p-2.5 rounded-lg transition-all text-sm cursor-pointer ${
-                      selectedCategory === 'bedding'
+                    className={`w-full flex items-center justify-between p-2.5 rounded-lg transition-all text-sm cursor-pointer ${selectedCategory === 'bedding'
                         ? 'bg-primary text-white font-bold'
                         : 'text-secondary hover:bg-gray-50'
-                    }`}
+                      }`}
                   >
                     <Grid className="w-4 h-4" />
                     <span>مفروشات ولحف دافئة</span>
@@ -1125,11 +1121,10 @@ export default function App() {
                 <li>
                   <button
                     onClick={() => { setSelectedCategory('mattresses'); setCurrentPage(1); }}
-                    className={`w-full flex items-center justify-between p-2.5 rounded-lg transition-all text-sm cursor-pointer ${
-                      selectedCategory === 'mattresses'
+                    className={`w-full flex items-center justify-between p-2.5 rounded-lg transition-all text-sm cursor-pointer ${selectedCategory === 'mattresses'
                         ? 'bg-primary text-white font-bold'
                         : 'text-secondary hover:bg-gray-50'
-                    }`}
+                      }`}
                   >
                     <Bed className="w-4 h-4" />
                     <span>مراتب سوست متصلة ومنفصلة</span>
@@ -1138,11 +1133,10 @@ export default function App() {
                 <li>
                   <button
                     onClick={() => { setSelectedCategory('all'); setCurrentPage(1); }}
-                    className={`w-full flex items-center justify-between p-2.5 rounded-lg transition-all text-sm cursor-pointer ${
-                      selectedCategory === 'all'
+                    className={`w-full flex items-center justify-between p-2.5 rounded-lg transition-all text-sm cursor-pointer ${selectedCategory === 'all'
                         ? 'bg-primary text-white font-bold'
                         : 'text-secondary hover:bg-gray-50'
-                    }`}
+                      }`}
                   >
                     <Gift className="w-4 h-4" />
                     <span>عرض الكل والخصومات</span>
@@ -1155,9 +1149,9 @@ export default function App() {
             <div className="relative rounded-xl overflow-hidden aspect-[4/5] shadow-lg group">
               {/* Background gradient for text contrast */}
               <div className="absolute inset-0 bg-gradient-to-t from-primary/95 via-primary/40 to-transparent z-10" />
-              
-              <img 
-                src="https://lh3.googleusercontent.com/aida-public/AB6AXuB1yeyfL5rFcxmWQ3ltVBdZ6MWF0G_Yf7Mv3nouvX4Y9BFiNnCeWKqJZhIacchBJ8JeeLl-RhVn002j5vRCl4hvDUo_nm_AuSjCX0E9SAYb-ik44hmb0uW_IUGSePgPZpuTrzpQdhKXXAQ81_R5sL9R_imNsqUvcfsCMrGcjLNtGILiTVL6CMnX_Oqcf4ZGxqTzI7mcbZh0iyursCdK0tm1NXUBq4Z4LRYks3XTYlmnz0K-h1GKkdAR" 
+
+              <img
+                src="https://lh3.googleusercontent.com/aida-public/AB6AXuB1yeyfL5rFcxmWQ3ltVBdZ6MWF0G_Yf7Mv3nouvX4Y9BFiNnCeWKqJZhIacchBJ8JeeLl-RhVn002j5vRCl4hvDUo_nm_AuSjCX0E9SAYb-ik44hmb0uW_IUGSePgPZpuTrzpQdhKXXAQ81_R5sL9R_imNsqUvcfsCMrGcjLNtGILiTVL6CMnX_Oqcf4ZGxqTzI7mcbZh0iyursCdK0tm1NXUBq4Z4LRYks3XTYlmnz0K-h1GKkdAR"
                 alt="عرض العروسة"
                 className="absolute inset-0 w-full h-full object-cover transition-transform duration-700 group-hover:scale-110"
                 referrerPolicy="no-referrer"
@@ -1171,7 +1165,7 @@ export default function App() {
                 <p className="text-xs text-gray-200 leading-relaxed font-light">
                   أفضل وأوفر الباقات الجاهزة لتجهيز بيت الزوجية بمراتب ومفروشات معتمدة.
                 </p>
-                <button 
+                <button
                   onClick={() => {
                     setSelectedCategory('all');
                     setCurrentPage(1);
@@ -1215,7 +1209,7 @@ export default function App() {
       <section className="bg-white border-y border-border-light py-12 text-center">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="grid grid-cols-1 md:grid-cols-3 gap-8 text-center">
-            
+
             {/* Badge 1 */}
             <div className="space-y-3 group text-center flex flex-col items-center">
               <div className="w-16 h-16 bg-primary/10 rounded-full flex items-center justify-center transition-transform duration-300 group-hover:scale-110">
@@ -1254,7 +1248,7 @@ export default function App() {
       </section>
 
       {/* Footer */}
-      <Footer 
+      <Footer
         onCategoryChange={(cat) => { setSelectedCategory(cat); setCurrentPage(1); }}
         onOpenWarranty={() => setIsWarrantyOpen(true)}
         onOpenTracking={() => setIsTrackingOpen(true)}
@@ -1269,7 +1263,7 @@ export default function App() {
 
       {/* 1. Product Details Specifications Modal */}
       {selectedProduct && (
-        <ProductDetailsModal 
+        <ProductDetailsModal
           product={products.find(p => p.id === selectedProduct.id) || selectedProduct}
           onClose={() => {
             setSelectedProduct(null);
@@ -1281,7 +1275,7 @@ export default function App() {
       )}
 
       {/* 2. Side Cart Drawer */}
-      <CartDrawer 
+      <CartDrawer
         isOpen={isCartOpen}
         onClose={() => setIsCartOpen(false)}
         cartItems={cart}
@@ -1293,7 +1287,7 @@ export default function App() {
 
       {/* 3. Electronic Warranty Activation Modal */}
       {isWarrantyOpen && (
-        <WarrantyModal 
+        <WarrantyModal
           prefilledInfo={scannedWarrantyInfo}
           currentUser={currentUser}
           onClose={() => {
@@ -1305,7 +1299,7 @@ export default function App() {
 
       {/* 4. Checkout Order Modal */}
       {isCheckoutOpen && (
-        <OrderConfirmationModal 
+        <OrderConfirmationModal
           cartItems={cart}
           onClose={() => setIsCheckoutOpen(false)}
           onOrderSuccess={handleOrderSuccess}
@@ -1334,7 +1328,7 @@ export default function App() {
       )}
 
       {/* 4.5 Order Tracking Modal (تتبع حالة الطلب للعميل المسجل وغير المسجل) */}
-      <OrderTrackingModal 
+      <OrderTrackingModal
         isOpen={isTrackingOpen}
         onClose={() => {
           setIsTrackingOpen(false);
@@ -1353,20 +1347,20 @@ export default function App() {
                 <MapPin className="w-5 h-5 text-primary shrink-0" />
                 <span>عناوين فروع ومراكز توزيع موربيدو</span>
               </h2>
-              <button 
+              <button
                 onClick={() => setIsBranchesOpen(false)}
                 className="p-1 rounded-full hover:bg-gray-200 text-gray-500 cursor-pointer"
               >
                 <X className="w-6 h-6" />
               </button>
             </div>
-            
+
             <div className="p-6 space-y-4 max-h-[60vh] overflow-y-auto">
               {/* Google Maps Banner Button */}
-              <a 
-                href="https://maps.app.goo.gl/agdBHUrr38R198EA8" 
-                target="_blank" 
-                rel="noopener noreferrer" 
+              <a
+                href="https://maps.app.goo.gl/agdBHUrr38R198EA8"
+                target="_blank"
+                rel="noopener noreferrer"
                 className="w-full bg-[#004D95] hover:bg-[#003A70] text-white font-bold py-3 px-4 rounded-xl flex items-center justify-center gap-2.5 transition-all shadow-md hover:shadow-lg active:scale-98 cursor-pointer text-xs sm:text-sm"
               >
                 <MapPin className="w-5 h-5 text-[#49B2A4] animate-bounce shrink-0" />
@@ -1404,7 +1398,7 @@ export default function App() {
             </div>
 
             <div className="p-4 bg-gray-50 border-t border-border-light flex justify-end">
-              <button 
+              <button
                 onClick={() => setIsBranchesOpen(false)}
                 className="bg-primary text-white font-bold text-sm px-6 py-2 rounded-lg cursor-pointer"
               >
@@ -1416,7 +1410,7 @@ export default function App() {
       )}
 
       {/* 6. Auth Modal (تسجيل الدخول / إنشاء حساب) */}
-      <AuthModal 
+      <AuthModal
         isOpen={isAuthOpen}
         onClose={() => setIsAuthOpen(false)}
         onAuthSuccess={handleAuthSuccess}
@@ -1424,7 +1418,7 @@ export default function App() {
 
       {/* 7. Help & Policy Info Pages Modal */}
       {isInfoModalOpen && (
-        <InfoPagesModal 
+        <InfoPagesModal
           initialTab={infoModalTab}
           onClose={() => setIsInfoModalOpen(false)}
           onOpenWarranty={() => setIsWarrantyOpen(true)}
@@ -1433,14 +1427,14 @@ export default function App() {
 
       {/* 8. Developer Profile Modal (ياسين صبري العوامي) */}
       {isDeveloperModalOpen && (
-        <DeveloperModal 
+        <DeveloperModal
           onClose={() => setIsDeveloperModalOpen(false)}
         />
       )}
 
       {/* User Profile & Order History Modal */}
       {isProfileOpen && currentUser && (
-        <UserProfileModal 
+        <UserProfileModal
           isOpen={isProfileOpen}
           onClose={() => setIsProfileOpen(false)}
           currentUser={currentUser}
@@ -1458,7 +1452,7 @@ export default function App() {
 
       {/* 7. Admin / Designer Control Panel */}
       {isAdminDashboardOpen && (
-        <AdminDashboardModal 
+        <AdminDashboardModal
           isOpen={isAdminDashboardOpen}
           onClose={() => setIsAdminDashboardOpen(false)}
           products={products}
@@ -1472,7 +1466,7 @@ export default function App() {
                 const bc = new BroadcastChannel('morbido_store_sync');
                 bc.postMessage({ type: 'PRODUCTS_UPDATED', products: newProds });
                 bc.close();
-              } catch (e) {}
+              } catch (e) { }
             }
           }}
           cacheMetadata={cacheMetadata}
@@ -1486,7 +1480,7 @@ export default function App() {
                 const bc = new BroadcastChannel('morbido_store_sync');
                 bc.postMessage({ type: 'PRODUCTS_UPDATED', products: resetProds });
                 bc.close();
-              } catch (e) {}
+              } catch (e) { }
             }
             triggerToast('تمت إعادة تهيئة ومزامنة الذاكرة المؤقتة لمنتجات المتجر بنجاح!');
           }}
@@ -1501,7 +1495,7 @@ export default function App() {
                 const bc = new BroadcastChannel('morbido_store_sync');
                 bc.postMessage({ type: 'PHRASES_UPDATED', phrases: newPhrases });
                 bc.close();
-              } catch (e) {}
+              } catch (e) { }
             }
           }}
           currentUser={currentUser}
@@ -1533,10 +1527,11 @@ export default function App() {
 
       {/* 9. AI Chatbot Widget */}
       {!isAdminDashboardOpen && !isProfileOpen && !isAuthOpen && !mobileMenuOpen && (
-        <AIChatbot 
+        <AIChatbot
           favorites={favorites}
           onOpenFavorites={() => setIsFavoritesOpen(true)}
           onAddToCart={(p) => handleAddToCart(p, 1)}
+          products={products}
         />
       )}
 
@@ -1544,13 +1539,13 @@ export default function App() {
       {showCartReminder && cart.length > 0 && (
         <div className="fixed bottom-24 md:bottom-6 left-6 z-40 max-w-sm w-[calc(100vw-3rem)] bg-white rounded-2xl border border-primary/20 shadow-[0_20px_50px_rgba(0,0,0,0.15)] p-5 text-right flex flex-col gap-3.5 animate-in fade-in slide-in-from-bottom-5 duration-300">
           <div className="flex items-start justify-between gap-3 flex-row-reverse">
-            <button 
+            <button
               onClick={() => setShowCartReminder(false)}
               className="text-gray-400 hover:text-gray-600 transition-colors p-1 rounded-lg hover:bg-gray-100 cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
-            
+
             <div className="flex items-center gap-2.5 flex-row-reverse">
               <div className="w-10 h-10 rounded-xl bg-[#49B2A4]/10 text-[#49B2A4] flex items-center justify-center shrink-0">
                 <ShoppingCart className="w-5 h-5" />
@@ -1571,9 +1566,9 @@ export default function App() {
             {cart.slice(0, 2).map((item) => (
               <div key={item.product.id} className="flex items-center justify-between gap-2 text-xs flex-row-reverse text-right">
                 <div className="flex items-center gap-2 flex-row-reverse">
-                  <img 
-                    src={item.product.image} 
-                    alt={item.product.name} 
+                  <img
+                    src={item.product.image}
+                    alt={item.product.name}
                     className="w-8 h-8 rounded-lg object-cover border border-gray-200"
                     referrerPolicy="no-referrer"
                   />

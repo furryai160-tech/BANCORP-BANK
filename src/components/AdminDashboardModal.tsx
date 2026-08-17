@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { createPortal } from 'react-dom';
-import { 
-  X, ShoppingBag, Package, Send, Shield, Key, Plus, Trash2, 
+import {
+  X, ShoppingBag, Package, Send, Shield, Key, Plus, Trash2,
   Edit, CheckCircle2, AlertCircle, RefreshCw, UserCheck, Phone, Search, Eye,
   TrendingUp, Coins, Percent, Map, Settings, Star, FileSpreadsheet, UploadCloud,
   Check, AlertTriangle, QrCode, Printer, Lock, Unlock, KeyRound, Receipt, FileText, ShieldCheck, Truck, MapPin, Sparkles, Bot, ShieldAlert, Award
@@ -14,8 +14,8 @@ import * as XLSX from 'xlsx';
 import QRCode from 'qrcode';
 
 function buildProductQrContent(p: Product, sizeName?: string) {
-  const serial = p.serialNumber || `MRB-${p.category ? p.category.substring(0,3).toUpperCase() : 'GEN'}-AUTO`;
-  
+  const serial = p.serialNumber || `MRB-${p.category ? p.category.substring(0, 3).toUpperCase() : 'GEN'}-AUTO`;
+
   // Construct direct deep link that phone cameras can immediately open to launch the verified warranty modal
   const url = `${window.location.origin}/?verify_warranty=true&prod_name=${encodeURIComponent(p.name)}&serial=${encodeURIComponent(serial)}&category=${encodeURIComponent(p.category || '')}${sizeName ? `&size=${encodeURIComponent(sizeName)}` : ''}`;
 
@@ -178,9 +178,9 @@ export default function AdminDashboardModal({
 
   const matchedUser = useMemo(() => {
     if (!currentUser) return null;
-    return usersList.find(u => 
-      (currentUser.id && u.id === currentUser.id) || 
-      (currentUser.phone && u.phone === currentUser.phone) || 
+    return usersList.find(u =>
+      (currentUser.id && u.id === currentUser.id) ||
+      (currentUser.phone && u.phone === currentUser.phone) ||
       (currentUser.email && u.email === currentUser.email)
     );
   }, [currentUser, usersList]);
@@ -255,7 +255,7 @@ export default function AdminDashboardModal({
     setShippingForm(prev => ({ ...prev, rates: newRates }));
     triggerToast('تم ضبط الشحن مجاناً لكافة المحافظات!');
   };
-  
+
   // Lists
   const [orders, setOrders] = useState<any[]>([]);
   const [loadingOrders, setLoadingOrders] = useState(false);
@@ -429,7 +429,7 @@ export default function AdminDashboardModal({
           if (Array.isArray(local) && local.length > 0) {
             syncUsersToSupabase(local);
           }
-        } catch (e) {}
+        } catch (e) { }
       }
     });
     return () => {
@@ -552,7 +552,7 @@ export default function AdminDashboardModal({
           const bc = new BroadcastChannel('morbido_store_sync');
           bc.postMessage({ type: 'USER_PERMISSIONS_UPDATED', user: modifiedUser });
           bc.close();
-        } catch (_) {}
+        } catch (_) { }
       }
     }
     triggerToast(`✅ تم تحديث دور وصلاحيات (${editingUserTarget.name}) بنجاح!`);
@@ -617,7 +617,7 @@ export default function AdminDashboardModal({
     }
 
     const uppercaseCode = newCouponCode.trim().toUpperCase();
-    
+
     // Check if duplicate code exists
     if (coupons.some(c => c.code.toUpperCase() === uppercaseCode)) {
       alert('رمز الكوبون هذا موجود بالفعل! يرجى اختيار رمز آخر فريد.');
@@ -778,7 +778,7 @@ export default function AdminDashboardModal({
   const [showClearDataModal, setShowClearDataModal] = useState(false);
   const [clearDataPasscode, setClearDataPasscode] = useState('');
   const [clearDataError, setClearDataError] = useState('');
-  
+
   // Form Fields
   const [prodName, setProdName] = useState('');
   const [prodPrice, setProdPrice] = useState(0);
@@ -789,7 +789,7 @@ export default function AdminDashboardModal({
   const [prodDescription, setProdDescription] = useState('');
   const [prodSizes, setProdSizes] = useState<{ size: string; price: number; oldPrice?: number }[]>([]);
   const [prodSerialNumber, setProdSerialNumber] = useState('');
-  
+
   // Size Input Helpers
   const [newSizeName, setNewSizeName] = useState('');
   const [newSizePrice, setNewSizePrice] = useState(0);
@@ -980,7 +980,7 @@ export default function AdminDashboardModal({
 
     onUpdateProducts([newProd, ...products]);
     setSelectedProductIds([newProd.id]);
-    
+
     // Reset quick form
     setQuickMattressName('');
     setQuickMattressSerial('');
@@ -1064,7 +1064,7 @@ export default function AdminDashboardModal({
   const filteredProductsForLabels = React.useMemo(() => {
     return products.filter(p => {
       const matchCategory = labelFilterCategory === 'all' || p.category === labelFilterCategory;
-      const matchSearch = labelSearch.trim() === '' || 
+      const matchSearch = labelSearch.trim() === '' ||
         p.name.toLowerCase().includes(labelSearch.toLowerCase()) ||
         (p.serialNumber && p.serialNumber.toLowerCase().includes(labelSearch.toLowerCase()));
       return matchCategory && matchSearch;
@@ -1085,7 +1085,7 @@ export default function AdminDashboardModal({
     filteredProductsForLabels.forEach(p => {
       if (!selectedProductIds.includes(p.id)) return;
 
-      const serialNumber = p.serialNumber || `MRB-${p.category ? p.category.substring(0,3).toUpperCase() : 'GEN'}-AUTO`;
+      const serialNumber = p.serialNumber || `MRB-${p.category ? p.category.substring(0, 3).toUpperCase() : 'GEN'}-AUTO`;
       const warranty = p.specs?.['الضمان'] || 'ضمان حقيقي ١٠ سنوات من موربيدو';
       const quantity = labelQuantities[p.id] || 1;
 
@@ -1451,8 +1451,8 @@ export default function AdminDashboardModal({
       alert('الرجاء إدخال سعر صحيح للمقاس.');
       return;
     }
-    setProdSizes(prev => [...prev, { 
-      size: newSizeName.trim(), 
+    setProdSizes(prev => [...prev, {
+      size: newSizeName.trim(),
       price: newSizePrice,
       oldPrice: newSizeOldPrice && newSizeOldPrice > 0 ? newSizeOldPrice : undefined
     }]);
@@ -1633,7 +1633,7 @@ export default function AdminDashboardModal({
           const sheetName = workbook.SheetNames[0];
           const worksheet = workbook.Sheets[sheetName];
           const data = XLSX.utils.sheet_to_json(worksheet, { defval: '' });
-          
+
           if (!data || data.length === 0) {
             alert('الملف فارغ أو لا يحتوي على صفوف بيانات صالحة.');
             setIsParsingExcel(false);
@@ -1743,7 +1743,7 @@ export default function AdminDashboardModal({
 
   const handleConfirmImport = () => {
     if (excelPreviewList.length === 0) return;
-    
+
     let updatedProducts: Product[] = [];
     if (importMode === 'append') {
       updatedProducts = [...excelPreviewList, ...products];
@@ -1753,7 +1753,7 @@ export default function AdminDashboardModal({
       }
       updatedProducts = [...excelPreviewList];
     }
-    
+
     onUpdateProducts(updatedProducts);
     triggerToast(`🎉 تم استيراد (${excelPreviewList.length}) منتج بنجاح وتحديث الكاش الخاص بمتجر موربيدو!`);
     setExcelPreviewList([]);
@@ -1761,7 +1761,7 @@ export default function AdminDashboardModal({
   };
 
   // Filter orders
-  const filteredOrders = orders.filter(o => 
+  const filteredOrders = orders.filter(o =>
     o.id.toLowerCase().includes(orderSearch.toLowerCase()) ||
     o.customerName.toLowerCase().includes(orderSearch.toLowerCase()) ||
     o.phone.includes(orderSearch)
@@ -1838,7 +1838,7 @@ export default function AdminDashboardModal({
   return (
     <div className="fixed inset-0 bg-black/60 backdrop-blur-md z-50 flex items-center justify-center p-0 sm:p-4 overflow-y-auto">
       <div className="bg-white rounded-none sm:rounded-2xl w-full max-w-5xl shadow-2xl overflow-hidden relative h-full sm:h-auto max-h-[100vh] sm:max-h-[92vh] flex flex-col text-right font-sans animate-in fade-in zoom-in duration-300">
-        
+
         {/* Header bar */}
         <div className="p-4 sm:p-5 border-b border-gray-100 flex justify-between items-center bg-gray-50 flex-shrink-0">
           <div className="flex items-center gap-2">
@@ -1850,7 +1850,7 @@ export default function AdminDashboardModal({
               {isStaff ? 'صلاحيات محددة' : 'موربيدو بد Morbido'}
             </span>
           </div>
-          <button 
+          <button
             onClick={onClose}
             className="p-1.5 rounded-full hover:bg-200 text-muted-gray hover:text-charcoal transition-colors cursor-pointer"
           >
@@ -1864,9 +1864,8 @@ export default function AdminDashboardModal({
             <>
               <button
                 onClick={() => setActiveTab('designer_security')}
-                className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
-                  activeTab === 'designer_security' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
-                }`}
+                className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${activeTab === 'designer_security' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
+                  }`}
               >
                 <Key className="w-4 h-4" />
                 <span>حساب المصمم والأمان</span>
@@ -1874,9 +1873,8 @@ export default function AdminDashboardModal({
 
               <button
                 onClick={() => setActiveTab('designer_phrases')}
-                className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
-                  activeTab === 'designer_phrases' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
-                }`}
+                className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${activeTab === 'designer_phrases' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
+                  }`}
               >
                 <Settings className="w-4 h-4" />
                 <span>تعديل نصوص الموقع</span>
@@ -1884,9 +1882,8 @@ export default function AdminDashboardModal({
 
               <button
                 onClick={() => setActiveTab('products')}
-                className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
-                  activeTab === 'products' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
-                }`}
+                className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${activeTab === 'products' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
+                  }`}
               >
                 <Package className="w-4 h-4" />
                 <span>إدارة المنتجات والمقاسات</span>
@@ -1894,9 +1891,8 @@ export default function AdminDashboardModal({
 
               <button
                 onClick={() => setActiveTab('labels')}
-                className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
-                  activeTab === 'labels' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
-                }`}
+                className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${activeTab === 'labels' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
+                  }`}
               >
                 <QrCode className="w-4 h-4 text-emerald-600 animate-pulse" />
                 <span>ملصقات الـ QR والباركود</span>
@@ -1904,9 +1900,8 @@ export default function AdminDashboardModal({
 
               <button
                 onClick={() => setActiveTab('reviews')}
-                className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
-                  activeTab === 'reviews' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
-                }`}
+                className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${activeTab === 'reviews' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
+                  }`}
               >
                 <Star className="w-4 h-4 text-amber-500" />
                 <span>إدارة التقييمات والآراء</span>
@@ -1917,9 +1912,8 @@ export default function AdminDashboardModal({
               {isAdmin && (
                 <button
                   onClick={() => setActiveTab('security')}
-                  className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
-                    activeTab === 'security' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
-                  }`}
+                  className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${activeTab === 'security' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
+                    }`}
                 >
                   <Key className="w-4 h-4" />
                   <span>الحماية والوصول</span>
@@ -1929,11 +1923,10 @@ export default function AdminDashboardModal({
               {isAdmin && (
                 <button
                   onClick={() => setActiveTab('gemini_key')}
-                  className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
-                    activeTab === 'gemini_key' 
-                      ? 'bg-purple-800 text-white shadow-lg ring-2 ring-purple-300' 
+                  className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${activeTab === 'gemini_key'
+                      ? 'bg-purple-800 text-white shadow-lg ring-2 ring-purple-300'
                       : 'bg-purple-50 hover:bg-purple-100 text-purple-900 border border-purple-200'
-                  }`}
+                    }`}
                 >
                   <Bot className="w-4 h-4 text-purple-600" />
                   <span>🔑 مفتاح Gemini API (تغذية البوت)</span>
@@ -1943,9 +1936,8 @@ export default function AdminDashboardModal({
               {(isAdmin || permissions.canManagePhrases) && (
                 <button
                   onClick={() => setActiveTab('designer_phrases')}
-                  className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
-                    activeTab === 'designer_phrases' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
-                  }`}
+                  className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${activeTab === 'designer_phrases' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
+                    }`}
                 >
                   <Settings className="w-4 h-4" />
                   <span>نصوص الموقع (المصمم)</span>
@@ -1955,9 +1947,8 @@ export default function AdminDashboardModal({
               {isAdmin && (
                 <button
                   onClick={() => setActiveTab('telegram')}
-                  className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
-                    activeTab === 'telegram' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
-                  }`}
+                  className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${activeTab === 'telegram' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
+                    }`}
                 >
                   <Send className="w-4 h-4" />
                   <span>ربط بوت تلجرام</span>
@@ -1972,9 +1963,8 @@ export default function AdminDashboardModal({
               {(isAdmin || permissions.canManageProducts) && (
                 <button
                   onClick={() => setActiveTab('products')}
-                  className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
-                    activeTab === 'products' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
-                  }`}
+                  className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${activeTab === 'products' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
+                    }`}
                 >
                   <Package className="w-4 h-4" />
                   <span>إدارة المنتجات والمقاسات</span>
@@ -1984,9 +1974,8 @@ export default function AdminDashboardModal({
               {(isAdmin || permissions.canManageLabels) && (
                 <button
                   onClick={() => setActiveTab('labels')}
-                  className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
-                    activeTab === 'labels' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
-                  }`}
+                  className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${activeTab === 'labels' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
+                    }`}
                 >
                   <QrCode className="w-4 h-4 text-emerald-600 animate-pulse" />
                   <span>ملصقات الـ QR والباركود</span>
@@ -1996,9 +1985,8 @@ export default function AdminDashboardModal({
               {(isAdmin || permissions.canManageOrders) && (
                 <button
                   onClick={() => setActiveTab('analytics')}
-                  className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
-                    activeTab === 'analytics' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
-                  }`}
+                  className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${activeTab === 'analytics' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
+                    }`}
                 >
                   <TrendingUp className="w-4 h-4" />
                   <span>التقارير والأرباح</span>
@@ -2008,9 +1996,8 @@ export default function AdminDashboardModal({
               {(isAdmin || permissions.canManageOrders) && (
                 <button
                   onClick={() => setActiveTab('orders')}
-                  className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
-                    activeTab === 'orders' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
-                  }`}
+                  className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${activeTab === 'orders' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
+                    }`}
                 >
                   <ShoppingBag className="w-4 h-4" />
                   <span>الطلبات الواردة ({orders.length})</span>
@@ -2020,9 +2007,8 @@ export default function AdminDashboardModal({
               {(isAdmin || permissions.canManageWarranty) && (
                 <button
                   onClick={() => setActiveTab('invoices')}
-                  className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
-                    activeTab === 'invoices' ? 'bg-emerald-700 text-white shadow' : 'text-charcoal hover:bg-gray-200'
-                  }`}
+                  className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${activeTab === 'invoices' ? 'bg-emerald-700 text-white shadow' : 'text-charcoal hover:bg-gray-200'
+                    }`}
                 >
                   <ShieldCheck className="w-4 h-4 text-emerald-400" />
                   <span>الضمان الرقمي المفعّل ({warranties.length})</span>
@@ -2032,9 +2018,8 @@ export default function AdminDashboardModal({
               {(isAdmin || permissions.canManagePhrases || permissions.canManageProducts) && (
                 <button
                   onClick={() => setActiveTab('reviews')}
-                  className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
-                    activeTab === 'reviews' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
-                  }`}
+                  className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${activeTab === 'reviews' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
+                    }`}
                 >
                   <Star className="w-4 h-4 text-amber-500" />
                   <span>التقييمات والآراء ({reviews.length})</span>
@@ -2044,9 +2029,8 @@ export default function AdminDashboardModal({
               {(isAdmin || permissions.canManageCoupons) && (
                 <button
                   onClick={() => setActiveTab('coupons')}
-                  className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
-                    activeTab === 'coupons' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
-                  }`}
+                  className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${activeTab === 'coupons' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
+                    }`}
                 >
                   <Percent className="w-4 h-4 text-emerald-500" />
                   <span>كوبونات الخصم ({coupons.length})</span>
@@ -2056,9 +2040,8 @@ export default function AdminDashboardModal({
               {isAdmin && (
                 <button
                   onClick={() => setActiveTab('shipping')}
-                  className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
-                    activeTab === 'shipping' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
-                  }`}
+                  className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${activeTab === 'shipping' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
+                    }`}
                 >
                   <Truck className="w-4 h-4 text-sky-500" />
                   <span>أسعار الشحن والمحافظات</span>
@@ -2068,9 +2051,8 @@ export default function AdminDashboardModal({
               {(isAdmin || permissions.canManageUsers) && (
                 <button
                   onClick={() => setActiveTab('users')}
-                  className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
-                    activeTab === 'users' ? 'bg-purple-700 text-white shadow' : 'text-charcoal hover:bg-gray-200'
-                  }`}
+                  className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${activeTab === 'users' ? 'bg-purple-700 text-white shadow' : 'text-charcoal hover:bg-gray-200'
+                    }`}
                 >
                   <ShieldCheck className="w-4 h-4 text-purple-300" />
                   <span>إدارة الحسابات والصلاحيات (RBAC)</span>
@@ -2082,11 +2064,11 @@ export default function AdminDashboardModal({
 
         {/* Tab Content Body */}
         <div className="overflow-y-auto p-4 sm:p-6 flex-1 bg-white">
-          
+
           {/* TAB 0: ANALYTICS (التقارير والأرباح) */}
           {activeTab === 'analytics' && (
             <div className="space-y-6 text-right animate-in fade-in duration-300">
-              
+
               {/* Header */}
               <div className="bg-gradient-to-l from-primary/10 to-transparent p-5 rounded-2xl border-r-4 border-primary">
                 <h3 className="text-base sm:text-lg font-black text-charcoal">📊 تقارير المبيعات وتحليلات الأرباح</h3>
@@ -2162,11 +2144,11 @@ export default function AdminDashboardModal({
 
               {/* Payment Methods and Category Share */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                
+
                 {/* Payment Breakdown */}
                 <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-sm space-y-4">
                   <h4 className="font-extrabold text-charcoal text-xs sm:text-sm border-b pb-2">💳 توزيع طرق الدفع المفضلة</h4>
-                  
+
                   <div className="space-y-4">
                     <div>
                       <div className="flex justify-between text-xs font-bold mb-1">
@@ -2176,8 +2158,8 @@ export default function AdminDashboardModal({
                         <span className="text-charcoal">الدفع عند الاستلام (COD)</span>
                       </div>
                       <div className="w-full bg-gray-100 h-2.5 rounded-full overflow-hidden">
-                        <div 
-                          className="bg-blue-500 h-full rounded-full transition-all duration-500" 
+                        <div
+                          className="bg-blue-500 h-full rounded-full transition-all duration-500"
                           style={{ width: `${totalRevenue > 0 ? (codRevenue / totalRevenue) * 100 : 0}%` }}
                         />
                       </div>
@@ -2191,8 +2173,8 @@ export default function AdminDashboardModal({
                         <span className="text-charcoal">دفع إلكتروني (فواتيرك)</span>
                       </div>
                       <div className="w-full bg-gray-100 h-2.5 rounded-full overflow-hidden">
-                        <div 
-                          className="bg-teal-500 h-full rounded-full transition-all duration-500" 
+                        <div
+                          className="bg-teal-500 h-full rounded-full transition-all duration-500"
                           style={{ width: `${totalRevenue > 0 ? (onlineRevenue / totalRevenue) * 100 : 0}%` }}
                         />
                       </div>
@@ -2208,7 +2190,7 @@ export default function AdminDashboardModal({
                 {/* Category Sales Breakdown */}
                 <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-sm space-y-4">
                   <h4 className="font-extrabold text-charcoal text-xs sm:text-sm border-b pb-2">🛍️ المبيعات حسب فئات المتجر</h4>
-                  
+
                   <div className="space-y-3.5">
                     {/* Mattresses */}
                     <div>
@@ -2217,8 +2199,8 @@ export default function AdminDashboardModal({
                         <span className="text-charcoal">المراتب الطبية الفاخرة</span>
                       </div>
                       <div className="w-full bg-gray-100 h-2.5 rounded-full overflow-hidden">
-                        <div 
-                          className="bg-primary h-full rounded-full" 
+                        <div
+                          className="bg-primary h-full rounded-full"
                           style={{ width: `${totalRevenue > 0 ? (categorySalesMap['mattresses'] / totalRevenue) * 100 : 0}%` }}
                         />
                       </div>
@@ -2231,8 +2213,8 @@ export default function AdminDashboardModal({
                         <span className="text-charcoal">المخدات الطبية</span>
                       </div>
                       <div className="w-full bg-gray-100 h-2.5 rounded-full overflow-hidden">
-                        <div 
-                          className="bg-purple-500 h-full rounded-full" 
+                        <div
+                          className="bg-purple-500 h-full rounded-full"
                           style={{ width: `${totalRevenue > 0 ? (categorySalesMap['pillows'] / totalRevenue) * 100 : 0}%` }}
                         />
                       </div>
@@ -2245,8 +2227,8 @@ export default function AdminDashboardModal({
                         <span className="text-charcoal">المفروشات الفندقية</span>
                       </div>
                       <div className="w-full bg-gray-100 h-2.5 rounded-full overflow-hidden">
-                        <div 
-                          className="bg-rose-500 h-full rounded-full" 
+                        <div
+                          className="bg-rose-500 h-full rounded-full"
                           style={{ width: `${totalRevenue > 0 ? (categorySalesMap['bedding'] / totalRevenue) * 100 : 0}%` }}
                         />
                       </div>
@@ -2259,8 +2241,8 @@ export default function AdminDashboardModal({
                         <span className="text-charcoal">الأكثر مبيعاً</span>
                       </div>
                       <div className="w-full bg-gray-100 h-2.5 rounded-full overflow-hidden">
-                        <div 
-                          className="bg-amber-500 h-full rounded-full" 
+                        <div
+                          className="bg-amber-500 h-full rounded-full"
                           style={{ width: `${totalRevenue > 0 ? (categorySalesMap['best-sellers'] / totalRevenue) * 100 : 0}%` }}
                         />
                       </div>
@@ -2272,7 +2254,7 @@ export default function AdminDashboardModal({
 
               {/* Leaderboard & Location sales */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                
+
                 {/* Top Selling Products */}
                 <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-sm space-y-4">
                   <div className="border-b pb-2">
@@ -2326,8 +2308,8 @@ export default function AdminDashboardModal({
                             <span className="font-bold text-charcoal">{c.city}</span>
                           </div>
                           <div className="w-full bg-gray-100 h-1.5 rounded-full overflow-hidden">
-                            <div 
-                              className="bg-primary/75 h-full rounded-full" 
+                            <div
+                              className="bg-primary/75 h-full rounded-full"
                               style={{ width: `${totalRevenue > 0 ? (c.revenue / totalRevenue) * 100 : 0}%` }}
                             />
                           </div>
@@ -2345,7 +2327,7 @@ export default function AdminDashboardModal({
           {/* TAB 0.5: LABELS & QR PRINTING */}
           {activeTab === 'labels' && (
             <div className="space-y-6 text-right animate-in fade-in duration-300">
-              
+
               {/* Header Banner */}
               <div className="bg-gradient-to-l from-emerald-500/10 to-transparent p-5 rounded-2xl border-r-4 border-emerald-600 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
                 <div className="text-right">
@@ -2357,7 +2339,7 @@ export default function AdminDashboardModal({
                     قم بتوليد ملصقات مخصصة لكل منتج تحتوي على رمز الاستجابة السريعة (QR Code) الذي يفتح صفحة المنتج مباشرة في المتجر عند مسحه بالهاتف، بالإضافة للرقم التسلسلي (سيريال) لحصر معروضات المحل.
                   </p>
                 </div>
-                
+
                 <div className="flex flex-wrap items-center gap-2 self-end md:self-auto shrink-0">
                   <button
                     type="button"
@@ -2381,7 +2363,7 @@ export default function AdminDashboardModal({
 
               {/* Quick Add Custom Mattress Form (Expanded on demand) */}
               {showQuickAddMattress && (
-                <form 
+                <form
                   onSubmit={handleQuickCreateMattressWithSerial}
                   className="bg-emerald-50/90 border-2 border-emerald-200 p-5 rounded-2xl space-y-4 shadow-sm animate-in fade-in zoom-in-95 duration-200 text-right"
                 >
@@ -2710,7 +2692,7 @@ export default function AdminDashboardModal({
 
               {/* Layout Content Grid */}
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-                
+
                 {/* Right Column: Product Selector (5 cols) */}
                 <div className="lg:col-span-5 bg-white p-4 rounded-2xl border border-gray-200 space-y-4">
                   <div className="flex justify-between items-center border-b pb-2">
@@ -2768,7 +2750,7 @@ export default function AdminDashboardModal({
                       filteredProductsForLabels.map(p => {
                         const isSelected = selectedProductIds.includes(p.id);
                         return (
-                          <div 
+                          <div
                             key={p.id}
                             onClick={() => {
                               if (isSelected) {
@@ -2777,9 +2759,8 @@ export default function AdminDashboardModal({
                                 setSelectedProductIds(prev => [...prev, p.id]);
                               }
                             }}
-                            className={`flex items-center justify-between p-2.5 rounded-xl border transition-all cursor-pointer select-none ${
-                              isSelected ? 'border-primary/50 bg-primary/5' : 'border-gray-100 hover:bg-gray-50'
-                            }`}
+                            className={`flex items-center justify-between p-2.5 rounded-xl border transition-all cursor-pointer select-none ${isSelected ? 'border-primary/50 bg-primary/5' : 'border-gray-100 hover:bg-gray-50'
+                              }`}
                           >
                             <div className="flex items-center gap-2">
                               <input
@@ -2788,9 +2769,9 @@ export default function AdminDashboardModal({
                                 readOnly
                                 className="rounded text-primary focus:ring-primary cursor-pointer w-4 h-4"
                               />
-                              
+
                               {/* معداد النسخ المطبوعة */}
-                              <div 
+                              <div
                                 className={`flex items-center border border-gray-200 rounded-lg bg-gray-50/50 p-0.5 gap-1 transition-all ${isSelected ? 'opacity-100 scale-100 font-bold' : 'opacity-40 pointer-events-none scale-95'}`}
                                 onClick={(e) => e.stopPropagation()}
                               >
@@ -2839,7 +2820,7 @@ export default function AdminDashboardModal({
                                 </button>
                               </div>
                             </div>
-                            
+
                             <div className="flex items-center gap-2.5 text-right flex-1 justify-end pr-3">
                               <div className="w-full">
                                 <h4 className="font-bold text-xs text-charcoal">{p.name}</h4>
@@ -2909,10 +2890,10 @@ export default function AdminDashboardModal({
                                   </span>
                                 </div>
                               </div>
-                              <img 
-                                src={p.imageUrl} 
-                                alt={p.name} 
-                                className="w-10 h-10 rounded-lg object-cover bg-gray-50 shrink-0" 
+                              <img
+                                src={p.imageUrl}
+                                alt={p.name}
+                                className="w-10 h-10 rounded-lg object-cover bg-gray-50 shrink-0"
                                 referrerPolicy="no-referrer"
                               />
                             </div>
@@ -2940,8 +2921,8 @@ export default function AdminDashboardModal({
                       {/* Live Preview Sticker Grid */}
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         {labelsToPrint.map((lbl, idx) => (
-                          <div 
-                            key={idx} 
+                          <div
+                            key={idx}
                             className="bg-white border-2 border-dashed border-gray-300 hover:border-emerald-500 rounded-xl p-3 shadow-sm flex flex-col justify-between min-h-[160px] h-auto text-right relative overflow-hidden transition-all group"
                           >
                             {/* Delete single button */}
@@ -2973,10 +2954,10 @@ export default function AdminDashboardModal({
                               {/* Left QR Code image */}
                               <div className="shrink-0 flex flex-col items-center">
                                 {lbl.qrUrl ? (
-                                  <img 
-                                    src={lbl.qrUrl} 
-                                    alt="Product QR" 
-                                    className="border border-gray-100 rounded p-0.5 object-contain" 
+                                  <img
+                                    src={lbl.qrUrl}
+                                    alt="Product QR"
+                                    className="border border-gray-100 rounded p-0.5 object-contain"
                                     style={{ width: `${64 * labelQrSizeMultiplier}px`, height: `${64 * labelQrSizeMultiplier}px` }}
                                     referrerPolicy="no-referrer"
                                   />
@@ -3018,7 +2999,8 @@ export default function AdminDashboardModal({
               {/* FULL SCALE PRINT GRID ISOLATOR - ONLY SHOWN IN BROWSER PRINT PREVIEW */}
               {typeof document !== 'undefined' && createPortal(
                 <div id="morbido-print-portal" className="hidden print:block fixed inset-0 bg-white z-[99999999] p-8 text-black overflow-visible dir-rtl text-right">
-                  <style dangerouslySetInnerHTML={{ __html: `
+                  <style dangerouslySetInnerHTML={{
+                    __html: `
                     @media print {
                       /* Hide EVERYTHING on the page except our print portal */
                       body > :not(#morbido-print-portal) {
@@ -3059,7 +3041,7 @@ export default function AdminDashboardModal({
                       }
                     }
                   `}} />
-                  
+
                   <div className="w-full">
                     {/* Decorative header print */}
                     <div className="text-center border-b-2 border-gray-800 pb-3 mb-6">
@@ -3070,8 +3052,8 @@ export default function AdminDashboardModal({
                     {/* Grouped High Quality Labels */}
                     <div className="space-y-6">
                       {groupedLabelsToPrint.map((group, groupIdx) => (
-                        <div 
-                          key={group.productId} 
+                        <div
+                          key={group.productId}
                           className={`w-full ${labelSeparateProducts && groupIdx > 0 ? 'break-before-page pt-4' : ''}`}
                         >
                           {/* separation header between products in print view */}
@@ -3088,8 +3070,8 @@ export default function AdminDashboardModal({
                           {labelSingleBarcodePerPage ? (
                             <div className="space-y-0">
                               {group.labels.map((lbl, idx) => (
-                                <div 
-                                  key={idx} 
+                                <div
+                                  key={idx}
                                   className="w-full min-h-[92vh] border-4 border-gray-900 p-8 rounded-3xl bg-white text-black flex flex-col justify-between items-center text-center my-4 print:my-0 shadow-none relative overflow-hidden break-before-page break-inside-avoid"
                                 >
                                   {/* Top Header */}
@@ -3123,9 +3105,9 @@ export default function AdminDashboardModal({
                                   {/* Crisp QR Code (High Res) */}
                                   <div className="my-4 flex flex-col items-center justify-center border-4 border-gray-900 p-4 rounded-3xl bg-white shadow-sm">
                                     {lbl.qrUrl ? (
-                                      <img 
-                                        src={lbl.qrUrl} 
-                                        alt="High Res QR Code" 
+                                      <img
+                                        src={lbl.qrUrl}
+                                        alt="High Res QR Code"
                                         className="object-contain rounded-xl"
                                         style={{ width: `${230 * labelQrSizeMultiplier}px`, height: `${230 * labelQrSizeMultiplier}px`, imageRendering: 'crisp-edges' }}
                                         referrerPolicy="no-referrer"
@@ -3141,7 +3123,7 @@ export default function AdminDashboardModal({
                                   {/* 1D Barcode Line Vector Simulation for traditional lasers */}
                                   <div className="w-full max-w-md my-2 px-4 py-3 bg-gray-50 border-2 border-gray-400 rounded-2xl flex flex-col items-center justify-center">
                                     <div className="flex items-center justify-center gap-1 h-12 w-full overflow-hidden opacity-90">
-                                      {[2,4,1,3,5,2,1,4,2,3,1,5,2,3,1,4,3,2,5,1,3,2,4,1,3,2,5,1,2,4,3,1,5,2,3,1,4,2].map((w, i) => (
+                                      {[2, 4, 1, 3, 5, 2, 1, 4, 2, 3, 1, 5, 2, 3, 1, 4, 3, 2, 5, 1, 3, 2, 4, 1, 3, 2, 5, 1, 2, 4, 3, 1, 5, 2, 3, 1, 4, 2].map((w, i) => (
                                         <div key={i} className="bg-black h-full" style={{ width: `${w * 2}px` }} />
                                       ))}
                                     </div>
@@ -3169,8 +3151,8 @@ export default function AdminDashboardModal({
                           ) : (
                             <div className="grid grid-cols-2 gap-4">
                               {group.labels.map((lbl, idx) => (
-                                <div 
-                                  key={idx} 
+                                <div
+                                  key={idx}
                                   className="border-2 border-dashed border-gray-400 p-4 rounded-xl bg-white text-black flex flex-col justify-between min-h-[170px] h-auto w-full relative overflow-hidden break-inside-avoid shadow-none"
                                 >
                                   {/* Header */}
@@ -3189,10 +3171,10 @@ export default function AdminDashboardModal({
                                     {/* QR */}
                                     <div className="shrink-0">
                                       {lbl.qrUrl ? (
-                                        <img 
-                                          src={lbl.qrUrl} 
-                                          alt="QR Code" 
-                                          className="border border-gray-200 rounded p-1 object-contain" 
+                                        <img
+                                          src={lbl.qrUrl}
+                                          alt="QR Code"
+                                          className="border border-gray-200 rounded p-1 object-contain"
                                           style={{ width: `${72 * labelQrSizeMultiplier}px`, height: `${72 * labelQrSizeMultiplier}px`, imageRendering: 'crisp-edges' }}
                                           referrerPolicy="no-referrer"
                                         />
@@ -3288,7 +3270,7 @@ export default function AdminDashboardModal({
               ) : (
                 <div className="space-y-3">
                   {filteredOrders.map((o) => (
-                    <div 
+                    <div
                       key={o.id}
                       className="border border-gray-200 rounded-xl p-4 bg-white shadow-sm hover:border-primary/30 transition-all text-xs sm:text-sm space-y-3"
                     >
@@ -3367,20 +3349,18 @@ export default function AdminDashboardModal({
                                 const newStatus = e.target.value;
                                 setOrders(prev => prev.map(item => item.id === o.id ? { ...item, status: newStatus } : item));
                                 updateOrderStatusInSupabase(o.id, newStatus, o.paymentStatus);
-                                triggerToast(`تم تحديث حالة الطلب #${o.id} إلى: ${
-                                  newStatus === 'pending' ? 'تم إرسال الطلب' :
-                                  newStatus === 'reviewing' ? 'قيد المراجعة والتجهيز' :
-                                  newStatus === 'delivering' ? 'قيد التوصيل' :
-                                  newStatus === 'delivered' ? 'تم التسليم' : 'إلغاء الطلب'
-                                }`);
+                                triggerToast(`تم تحديث حالة الطلب #${o.id} إلى: ${newStatus === 'pending' ? 'تم إرسال الطلب' :
+                                    newStatus === 'reviewing' ? 'قيد المراجعة والتجهيز' :
+                                      newStatus === 'delivering' ? 'قيد التوصيل' :
+                                        newStatus === 'delivered' ? 'تم التسليم' : 'إلغاء الطلب'
+                                  }`);
                               }}
-                              className={`text-xs font-bold px-2.5 py-1.5 rounded-xl border focus:outline-none cursor-pointer ${
-                                (o.status || 'pending') === 'delivered' ? 'bg-emerald-50 text-emerald-800 border-emerald-300' :
-                                (o.status || 'pending') === 'delivering' ? 'bg-sky-50 text-sky-800 border-sky-300' :
-                                (o.status || 'pending') === 'reviewing' ? 'bg-amber-50 text-amber-900 border-amber-300' :
-                                (o.status || 'pending') === 'cancelled' ? 'bg-red-50 text-red-800 border-red-300' :
-                                'bg-purple-50 text-purple-900 border-purple-200'
-                              }`}
+                              className={`text-xs font-bold px-2.5 py-1.5 rounded-xl border focus:outline-none cursor-pointer ${(o.status || 'pending') === 'delivered' ? 'bg-emerald-50 text-emerald-800 border-emerald-300' :
+                                  (o.status || 'pending') === 'delivering' ? 'bg-sky-50 text-sky-800 border-sky-300' :
+                                    (o.status || 'pending') === 'reviewing' ? 'bg-amber-50 text-amber-900 border-amber-300' :
+                                      (o.status || 'pending') === 'cancelled' ? 'bg-red-50 text-red-800 border-red-300' :
+                                        'bg-purple-50 text-purple-900 border-purple-200'
+                                }`}
                             >
                               <option value="pending">⏳ تم الاستلام (جديد)</option>
                               <option value="reviewing">🔍 قيد المراجعة والتجهيز</option>
@@ -3411,10 +3391,9 @@ export default function AdminDashboardModal({
                         <div className="flex items-center gap-2">
                           <a
                             href={`https://wa.me/20${o.phone?.replace(/^0/, '')}?text=${encodeURIComponent(
-                              `مرحباً أ. ${o.customerName}\nنحيطكم علماً بأن طلبكم رقم #${o.id} من شركة موربيدو للمراتب أصبحت حالته الآن: ${
-                                (o.status || 'pending') === 'delivered' ? 'تم التسليم بنجاح ✅' :
+                              `مرحباً أ. ${o.customerName}\nنحيطكم علماً بأن طلبكم رقم #${o.id} من شركة موربيدو للمراتب أصبحت حالته الآن: ${(o.status || 'pending') === 'delivered' ? 'تم التسليم بنجاح ✅' :
                                 (o.status || 'pending') === 'delivering' ? 'جاري الشحن والتوصيل إليكم 🚚' :
-                                (o.status || 'pending') === 'reviewing' ? 'قيد التجهيز والمراجعة 🔍' : 'مستلم وجاري المتابعة'
+                                  (o.status || 'pending') === 'reviewing' ? 'قيد التجهيز والمراجعة 🔍' : 'مستلم وجاري المتابعة'
                               }`
                             )}`}
                             target="_blank"
@@ -3801,7 +3780,7 @@ export default function AdminDashboardModal({
           {/* TAB 2: PRODUCTS */}
           {activeTab === 'products' && (
             <div className="space-y-6 animate-in fade-in duration-300">
-              
+
               {/* Cache and Performance Management Card */}
               {cacheMetadata && (
                 <div className="bg-gray-50 rounded-2xl border border-gray-200 p-4 text-right flex flex-col md:flex-row items-center justify-between gap-4">
@@ -3816,7 +3795,7 @@ export default function AdminDashboardModal({
                       </p>
                     </div>
                   </div>
-                  
+
                   <div className="flex flex-wrap items-center gap-3 justify-end w-full md:w-auto">
                     <div className="text-right text-[10px] bg-white border border-gray-100 rounded-lg p-2 flex gap-4">
                       <div>
@@ -3865,7 +3844,7 @@ export default function AdminDashboardModal({
               {!isAddingNew && !editingProduct ? (
                 // Products List Wrapper
                 <div className="space-y-6">
-                  
+
                   {/* Top Control Bar with Manual Add & Excel Import & Clear Site Data Buttons */}
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-gray-50 p-4 rounded-2xl border border-gray-200 text-right">
                     <div className="flex flex-wrap gap-2.5">
@@ -3876,7 +3855,7 @@ export default function AdminDashboardModal({
                         <Plus className="w-4 h-4" />
                         <span>إضافة منتج يدوياً</span>
                       </button>
-                      
+
                       <button
                         onClick={() => {
                           setShowExcelUploader(!showExcelUploader);
@@ -3884,11 +3863,10 @@ export default function AdminDashboardModal({
                             setExcelPreviewList([]);
                           }
                         }}
-                        className={`px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold border transition-all active:scale-95 flex items-center gap-1.5 cursor-pointer ${
-                          showExcelUploader 
-                            ? 'bg-emerald-50 text-emerald-700 border-emerald-300' 
+                        className={`px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold border transition-all active:scale-95 flex items-center gap-1.5 cursor-pointer ${showExcelUploader
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-300'
                             : 'bg-white hover:bg-gray-50 text-charcoal border-gray-200 shadow-sm'
-                        }`}
+                          }`}
                       >
                         <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
                         <span>استيراد جماعي من إكسل (Excel)</span>
@@ -3908,7 +3886,7 @@ export default function AdminDashboardModal({
                         <span>🗑️ مسح بيانات الموقع</span>
                       </button>
                     </div>
-                    
+
                     <h3 className="font-extrabold text-charcoal text-sm sm:text-base order-first sm:order-last">
                       المنتجات الحالية بالمتجر ({products.length})
                     </h3>
@@ -3917,7 +3895,7 @@ export default function AdminDashboardModal({
                   {/* Excel Upload and Preview Tool */}
                   {showExcelUploader && (
                     <div className="bg-emerald-50/40 rounded-2xl border border-emerald-200/60 p-5 space-y-5 animate-in fade-in slide-in-from-top-3 duration-300 text-right">
-                      
+
                       {/* Section Title & Description */}
                       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-emerald-100 pb-3">
                         <div className="text-right">
@@ -3929,7 +3907,7 @@ export default function AdminDashboardModal({
                             يمكنك رفع ملف إكسل يحتوي على تفاصيل المنتجات، الصور، الضمان والمقاسات بالأسعار لتحديث المتجر بلحظة واحدة!
                           </p>
                         </div>
-                        
+
                         <button
                           type="button"
                           onClick={handleDownloadTemplate}
@@ -3986,7 +3964,7 @@ export default function AdminDashboardModal({
 
                       {/* File Drag & Drop Field */}
                       <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-                        
+
                         {/* Guidance Guide Card */}
                         <div className="md:col-span-1 bg-white p-4 rounded-xl border border-emerald-100 space-y-3 text-xs leading-relaxed">
                           <h5 className="font-bold text-emerald-900 flex items-center gap-1 justify-end">
@@ -4032,7 +4010,7 @@ export default function AdminDashboardModal({
                                 <h4 className="font-black text-emerald-950 text-sm sm:text-base">رفع ملف المنتجات الجماعي (Excel / CSV)</h4>
                                 <p className="text-xs text-emerald-700 font-medium mt-1">يدعم الملفات الكبيرة والصغيرة دون حد أقصى للأسطر</p>
                               </div>
-                              
+
                               <button
                                 type="button"
                                 onClick={() => excelInputRef.current?.click()}
@@ -4050,13 +4028,13 @@ export default function AdminDashboardModal({
                       {/* EXCEL PREVIEW TABLE */}
                       {excelPreviewList.length > 0 && (
                         <div className="bg-white rounded-xl border border-emerald-100 p-4 space-y-4 animate-in fade-in duration-300 text-right">
-                          
+
                           <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b pb-3 border-gray-100">
                             <div className="text-right">
                               <h5 className="font-bold text-gray-800 text-xs sm:text-sm">🔍 معاينة المنتجات التي تم تحليلها ({excelPreviewList.length})</h5>
                               <p className="text-[10px] text-muted-gray mt-0.5">يرجى التأكد من صحة البيانات قبل الضغط على زر الحفظ النهائي للمتجر.</p>
                             </div>
-                            
+
                             {/* Import mode and confirmation actions */}
                             <div className="flex items-center gap-3 w-full sm:w-auto">
                               {/* Import mode selector */}
@@ -4064,18 +4042,16 @@ export default function AdminDashboardModal({
                                 <button
                                   type="button"
                                   onClick={() => setImportMode('append')}
-                                  className={`px-3 py-1 rounded-md transition-colors cursor-pointer ${
-                                    importMode === 'append' ? 'bg-primary text-white shadow-sm' : 'text-charcoal hover:bg-gray-200'
-                                  }`}
+                                  className={`px-3 py-1 rounded-md transition-colors cursor-pointer ${importMode === 'append' ? 'bg-primary text-white shadow-sm' : 'text-charcoal hover:bg-gray-200'
+                                    }`}
                                 >
                                   إضافة للمتجر
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => setImportMode('replace')}
-                                  className={`px-3 py-1 rounded-md transition-colors cursor-pointer ${
-                                    importMode === 'replace' ? 'bg-red-600 text-white shadow-sm' : 'text-charcoal hover:bg-gray-200'
-                                  }`}
+                                  className={`px-3 py-1 rounded-md transition-colors cursor-pointer ${importMode === 'replace' ? 'bg-red-600 text-white shadow-sm' : 'text-charcoal hover:bg-gray-200'
+                                    }`}
                                   title="حذف جميع المنتجات الحالية واستبدالها بالكامل"
                                 >
                                   استبدال ومسح القديم
@@ -4153,19 +4129,19 @@ export default function AdminDashboardModal({
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     {products.map((p) => (
-                      <div 
+                      <div
                         key={p.id}
                         className="border border-gray-200 rounded-2xl p-4 flex flex-col sm:flex-row gap-3.5 bg-white hover:shadow-md transition-all text-center sm:text-right items-center sm:items-start"
                       >
                         <div className="w-24 h-24 sm:w-20 sm:h-20 rounded-xl overflow-hidden bg-gray-50 border border-gray-100 flex-shrink-0">
-                          <img 
-                            src={p.imageUrl} 
-                            alt={p.name} 
+                          <img
+                            src={p.imageUrl}
+                            alt={p.name}
                             className="w-full h-full object-cover"
                             referrerPolicy="no-referrer"
                           />
                         </div>
-                        
+
                         <div className="flex-1 w-full flex flex-col justify-between">
                           <div>
                             <div className="flex flex-col sm:flex-row justify-between items-center sm:items-start gap-1">
@@ -4241,7 +4217,7 @@ export default function AdminDashboardModal({
                   </div>
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-right">
-                    
+
                     {/* Right column: Main fields */}
                     <div className="space-y-4">
                       <div>
@@ -4404,7 +4380,7 @@ export default function AdminDashboardModal({
                       {!isDesigner ? (
                         <div className="border-t border-gray-200 pt-3 space-y-2">
                           <span className="text-[11px] font-black text-charcoal block">إضافة مقاس مخصص جديد:</span>
-                          
+
                           <div className="space-y-2 bg-white p-3 rounded-xl border border-gray-200">
                             <div>
                               <label className="text-[10px] font-bold text-muted-gray block mb-0.5">المقاس / الأبعاد</label>
@@ -4483,7 +4459,7 @@ export default function AdminDashboardModal({
           {/* TAB 3: TELEGRAM BOT (Protected with Password Lock) */}
           {activeTab === 'telegram' && (
             <div className="space-y-6 max-w-xl mx-auto text-right">
-              
+
               {!isBotUnlocked ? (
                 /* Locked State View */
                 <div className="bg-white border border-gray-200 rounded-3xl p-6 sm:p-8 shadow-xl space-y-6 text-center dir-rtl">
@@ -4543,7 +4519,7 @@ export default function AdminDashboardModal({
               ) : (
                 /* Unlocked State View */
                 <div className="space-y-6 animate-in fade-in duration-200">
-                  
+
                   {/* Top Unlocked Banner & Controls */}
                   <div className="bg-green-50 border border-green-200/90 p-4 rounded-2xl flex flex-col sm:flex-row items-center justify-between gap-3 text-right">
                     <div className="flex items-center gap-2 text-green-900 text-xs sm:text-sm font-bold">
@@ -4807,7 +4783,7 @@ export default function AdminDashboardModal({
           {/* TAB: GEMINI API KEY DEDICATED MANAGEMENT */}
           {activeTab === 'gemini_key' && (
             <div className="space-y-6 text-right animate-in fade-in duration-300">
-              
+
               {/* Banner Header */}
               <div className="bg-gradient-to-l from-purple-950 via-purple-900 to-indigo-900 text-white p-6 rounded-2xl shadow-lg relative overflow-hidden border border-purple-800/50">
                 <div className="absolute -left-10 -bottom-10 w-48 h-48 bg-purple-500/20 rounded-full blur-2xl pointer-events-none" />
@@ -4854,7 +4830,7 @@ export default function AdminDashboardModal({
                   <label className="text-xs font-bold text-charcoal block">
                     رمز مفتاح Google Gemini API:
                   </label>
-                  
+
                   <div className="relative">
                     <input
                       type={showGeminiKeyPass ? "text" : "password"}
@@ -4863,7 +4839,7 @@ export default function AdminDashboardModal({
                       placeholder="ضع مفتاح AIzaSy... الخاص بك هنا"
                       className="w-full bg-gray-50 border border-purple-200 rounded-xl pr-4 pl-28 py-3 text-xs sm:text-sm focus:ring-2 focus:ring-purple-600 focus:bg-white focus:outline-none text-left font-mono font-bold tracking-wide"
                     />
-                    
+
                     <button
                       type="button"
                       onClick={() => setShowGeminiKeyPass(!showGeminiKeyPass)}
@@ -4919,11 +4895,10 @@ export default function AdminDashboardModal({
 
                 {/* Live Test Result Box */}
                 {geminiTestStatus && (
-                  <div className={`p-4 rounded-xl border text-xs leading-relaxed animate-in fade-in duration-200 ${
-                    geminiTestStatus.success 
-                      ? 'bg-emerald-50 text-emerald-900 border-emerald-300' 
+                  <div className={`p-4 rounded-xl border text-xs leading-relaxed animate-in fade-in duration-200 ${geminiTestStatus.success
+                      ? 'bg-emerald-50 text-emerald-900 border-emerald-300'
                       : 'bg-red-50 text-red-900 border-red-300'
-                  }`}>
+                    }`}>
                     <div className="flex items-start gap-2.5">
                       {geminiTestStatus.success ? (
                         <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
@@ -4941,7 +4916,7 @@ export default function AdminDashboardModal({
 
               {/* Guide & Steps Card */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                
+
                 {/* How to get key */}
                 <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-sm space-y-4">
                   <h4 className="font-extrabold text-charcoal text-sm border-b pb-2 text-purple-900 flex items-center gap-2">
@@ -5046,7 +5021,7 @@ export default function AdminDashboardModal({
                         try {
                           const p = JSON.parse(phrasesForm.homepage_section_order);
                           if (Array.isArray(p) && p.length > 0) return p;
-                        } catch (e) {}
+                        } catch (e) { }
                       }
                       return ['hero', 'categories', 'quiz', 'catalog', 'reviews', 'iso_banner'];
                     })();
@@ -5143,7 +5118,7 @@ export default function AdminDashboardModal({
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                
+
                 {/* Section 1: Catalog Titles */}
                 <div className="bg-white p-5 rounded-2xl border border-gray-200 space-y-4 shadow-sm">
                   <h4 className="font-extrabold text-charcoal text-xs sm:text-sm border-b pb-2 text-primary flex items-center gap-1.5 justify-end">
@@ -5347,7 +5322,7 @@ export default function AdminDashboardModal({
 
                 {/* Section 2: Banner Slides */}
                 <div className="space-y-6">
-                  
+
                   {/* Slide 1 */}
                   <div className="bg-white p-5 rounded-2xl border border-gray-200 space-y-3 shadow-sm">
                     <h4 className="font-extrabold text-charcoal text-xs sm:text-sm border-b pb-2 text-primary flex items-center gap-1.5 justify-end">
@@ -5806,7 +5781,7 @@ export default function AdminDashboardModal({
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
-                
+
                 {/* Add Custom Review Form */}
                 <form onSubmit={handleAddCustomReview} className="bg-white p-5 rounded-2xl border border-gray-200 space-y-4 shadow-sm lg:col-span-1">
                   <h4 className="font-extrabold text-charcoal text-sm border-b pb-2 text-primary flex items-center gap-1.5 justify-end">
@@ -5878,12 +5853,11 @@ export default function AdminDashboardModal({
                             onClick={() => setNewRevRating(star)}
                             className="p-1 hover:scale-110 transition-transform duration-100 cursor-pointer"
                           >
-                            <Star 
-                              className={`w-5 h-5 ${
-                                star <= newRevRating 
-                                  ? 'text-amber-500 fill-amber-500' 
+                            <Star
+                              className={`w-5 h-5 ${star <= newRevRating
+                                  ? 'text-amber-500 fill-amber-500'
                                   : 'text-gray-300'
-                              }`} 
+                                }`}
                             />
                           </button>
                         ))}
@@ -5938,8 +5912,8 @@ export default function AdminDashboardModal({
                   ) : (
                     <div className="space-y-3 max-h-[500px] overflow-y-auto pr-1">
                       {reviews.map((rev) => (
-                        <div 
-                          key={rev.id} 
+                        <div
+                          key={rev.id}
                           className="p-3 border border-gray-100 rounded-xl bg-gray-50/50 hover:bg-gray-50 transition-colors flex justify-between items-start gap-4 text-xs"
                         >
                           {/* Delete Review Button */}
@@ -5967,7 +5941,7 @@ export default function AdminDashboardModal({
                               <span className="font-extrabold text-charcoal">{rev.name}</span>
                               <span className="text-gray-400 font-light">({rev.location || 'مصر'})</span>
                             </div>
-                            
+
                             <p className="text-charcoal leading-relaxed font-light text-[11px] bg-white border border-gray-100 p-2.5 rounded-lg shadow-sm">
                               "{rev.comment}"
                             </p>
@@ -5998,7 +5972,7 @@ export default function AdminDashboardModal({
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
-                
+
                 {/* Add Custom Coupon Form */}
                 <form onSubmit={handleAddCoupon} className="bg-white p-5 rounded-2xl border border-gray-200 space-y-4 shadow-sm lg:col-span-1">
                   <h4 className="font-extrabold text-charcoal text-sm border-b pb-2 text-primary flex items-center gap-1.5 justify-end">
@@ -6111,11 +6085,10 @@ export default function AdminDashboardModal({
                                   <button
                                     type="button"
                                     onClick={() => handleToggleCouponStatus(c.id)}
-                                    className={`px-2 py-1 rounded text-[10px] font-bold cursor-pointer ${
-                                      c.isActive 
-                                        ? 'bg-amber-50 text-amber-700 hover:bg-amber-100' 
+                                    className={`px-2 py-1 rounded text-[10px] font-bold cursor-pointer ${c.isActive
+                                        ? 'bg-amber-50 text-amber-700 hover:bg-amber-100'
                                         : 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
-                                    }`}
+                                      }`}
                                   >
                                     {c.isActive ? 'تعطيل الكوبون' : 'تنشيط الكوبون'}
                                   </button>
@@ -6123,11 +6096,10 @@ export default function AdminDashboardModal({
                               </td>
                               <td className="p-3 text-gray-500 font-mono">{c.createdAt || 'غير محدد'}</td>
                               <td className="p-3">
-                                <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                                  c.isActive 
-                                    ? 'bg-emerald-100 text-emerald-800' 
+                                <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${c.isActive
+                                    ? 'bg-emerald-100 text-emerald-800'
                                     : 'bg-red-100 text-red-800'
-                                }`}>
+                                  }`}>
                                   {c.isActive ? 'نشط ومفعل' : 'معطل ومغلق'}
                                 </span>
                               </td>
@@ -6161,7 +6133,7 @@ export default function AdminDashboardModal({
           {/* TAB: SHIPPING & GOVERNORATES MANAGEMENT */}
           {activeTab === 'shipping' && (
             <div className="space-y-6 text-right animate-in fade-in duration-300 font-sans">
-              
+
               {/* Top Banner */}
               <div className="bg-sky-50/80 p-5 rounded-2xl border-r-4 border-sky-600 flex justify-between items-center flex-wrap gap-4 shadow-sm">
                 <div>
@@ -6185,7 +6157,7 @@ export default function AdminDashboardModal({
 
               {/* Mode & Threshold Options Grid */}
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                
+
                 {/* 1. Shipping Mode Selector Card */}
                 <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-sm space-y-4">
                   <h4 className="font-extrabold text-charcoal text-sm border-b pb-2 flex items-center gap-2 justify-end text-primary">
@@ -6195,18 +6167,17 @@ export default function AdminDashboardModal({
 
                   <div className="space-y-3">
                     {/* Unified Mode Option */}
-                    <div 
+                    <div
                       onClick={() => setShippingForm(prev => ({ ...prev, mode: 'unified' }))}
-                      className={`flex items-start gap-3 p-3.5 rounded-xl border-2 cursor-pointer transition-all ${
-                        shippingForm.mode === 'unified' 
-                          ? 'border-primary bg-primary/5' 
+                      className={`flex items-start gap-3 p-3.5 rounded-xl border-2 cursor-pointer transition-all ${shippingForm.mode === 'unified'
+                          ? 'border-primary bg-primary/5'
                           : 'border-gray-200 hover:border-gray-300'
-                      }`}
+                        }`}
                     >
-                      <input 
-                        type="radio" 
-                        name="shipping_mode" 
-                        checked={shippingForm.mode === 'unified'} 
+                      <input
+                        type="radio"
+                        name="shipping_mode"
+                        checked={shippingForm.mode === 'unified'}
                         onChange={() => setShippingForm(prev => ({ ...prev, mode: 'unified' }))}
                         className="mt-1 text-primary focus:ring-primary"
                       />
@@ -6221,7 +6192,7 @@ export default function AdminDashboardModal({
                         {shippingForm.mode === 'unified' && (
                           <div className="mt-3 flex items-center gap-2 bg-white p-2.5 rounded-xl border border-gray-200 shadow-inner">
                             <span className="text-xs font-bold text-charcoal">تكلفة الشحن الموحدة:</span>
-                            <input 
+                            <input
                               type="number"
                               min={0}
                               value={shippingForm.unifiedRate}
@@ -6235,18 +6206,17 @@ export default function AdminDashboardModal({
                     </div>
 
                     {/* Custom Rates per Governorate Option */}
-                    <div 
+                    <div
                       onClick={() => setShippingForm(prev => ({ ...prev, mode: 'custom' }))}
-                      className={`flex items-start gap-3 p-3.5 rounded-xl border-2 cursor-pointer transition-all ${
-                        shippingForm.mode === 'custom' 
-                          ? 'border-primary bg-primary/5' 
+                      className={`flex items-start gap-3 p-3.5 rounded-xl border-2 cursor-pointer transition-all ${shippingForm.mode === 'custom'
+                          ? 'border-primary bg-primary/5'
                           : 'border-gray-200 hover:border-gray-300'
-                      }`}
+                        }`}
                     >
-                      <input 
-                        type="radio" 
-                        name="shipping_mode" 
-                        checked={shippingForm.mode === 'custom'} 
+                      <input
+                        type="radio"
+                        name="shipping_mode"
+                        checked={shippingForm.mode === 'custom'}
                         onChange={() => setShippingForm(prev => ({ ...prev, mode: 'custom' }))}
                         className="mt-1 text-primary focus:ring-primary"
                       />
@@ -6272,7 +6242,7 @@ export default function AdminDashboardModal({
 
                   <div className="space-y-4">
                     <label className="flex items-center gap-3 p-3.5 rounded-xl border border-emerald-200 bg-emerald-50/50 cursor-pointer">
-                      <input 
+                      <input
                         type="checkbox"
                         checked={shippingForm.enableFreeShippingThreshold}
                         onChange={(e) => setShippingForm(prev => ({ ...prev, enableFreeShippingThreshold: e.target.checked }))}
@@ -6287,7 +6257,7 @@ export default function AdminDashboardModal({
                           الحد الأدنى لإجمالي المشتريات للحصول على شحن مجاني:
                         </label>
                         <div className="flex items-center gap-2">
-                          <input 
+                          <input
                             type="number"
                             min={0}
                             value={shippingForm.freeShippingThreshold}
@@ -6316,7 +6286,7 @@ export default function AdminDashboardModal({
                       <span>جدول أسعار الشحن لكافة المحافظات الـ 27</span>
                     </h4>
                     <p className="text-xs text-muted-gray mt-0.5">
-                      {shippingForm.mode === 'unified' 
+                      {shippingForm.mode === 'unified'
                         ? 'ملاحظة: أنت حالياً في وضع "السعر الموحد". يمكنك ضبط قيم كل محافظة للجاهزية عند التحويل لـ "التسعير المخصص".'
                         : 'يمكنك تعديل سعر الشحن المخصص لكل محافظة بشكل فردي.'}
                     </p>
@@ -6325,8 +6295,8 @@ export default function AdminDashboardModal({
                   {/* Bulk Operations */}
                   <div className="flex items-center gap-2 flex-wrap">
                     <div className="flex items-center gap-1.5 bg-gray-50 border border-gray-200 p-1 rounded-xl">
-                      <input 
-                        type="number" 
+                      <input
+                        type="number"
                         min={0}
                         value={bulkRateInput}
                         onChange={(e) => setBulkRateInput(Math.max(0, parseArabicNumber(e.target.value)))}
@@ -6353,7 +6323,7 @@ export default function AdminDashboardModal({
 
                 {/* Search Bar */}
                 <div className="relative">
-                  <input 
+                  <input
                     type="text"
                     value={govSearch}
                     onChange={(e) => setGovSearch(e.target.value)}
@@ -6372,11 +6342,10 @@ export default function AdminDashboardModal({
                       const isFree = currentCost === 0;
 
                       return (
-                        <div 
+                        <div
                           key={gov}
-                          className={`p-3.5 rounded-xl border transition-all flex flex-col justify-between space-y-3 bg-white shadow-xs ${
-                            isFree ? 'border-emerald-300 bg-emerald-50/30' : 'border-gray-200 hover:border-gray-300'
-                          }`}
+                          className={`p-3.5 rounded-xl border transition-all flex flex-col justify-between space-y-3 bg-white shadow-xs ${isFree ? 'border-emerald-300 bg-emerald-50/30' : 'border-gray-200 hover:border-gray-300'
+                            }`}
                         >
                           {/* Header Row */}
                           <div className="flex justify-between items-center gap-2">
@@ -6395,7 +6364,7 @@ export default function AdminDashboardModal({
                           {/* Input & Quick Toggle Row */}
                           <div className="flex items-center justify-between gap-2 pt-2 border-t border-gray-100">
                             <div className="flex items-center gap-1.5 min-w-0">
-                              <input 
+                              <input
                                 type="number"
                                 min={0}
                                 value={currentCost}
@@ -6419,11 +6388,10 @@ export default function AdminDashboardModal({
                                   rates: { ...prev.rates, [gov]: isFree ? 50 : 0 }
                                 }));
                               }}
-                              className={`text-[11px] font-bold px-2.5 py-1 rounded-lg border cursor-pointer transition-all shrink-0 ${
-                                isFree 
-                                  ? 'bg-gray-100 text-charcoal border-gray-300 hover:bg-gray-200' 
+                              className={`text-[11px] font-bold px-2.5 py-1 rounded-lg border cursor-pointer transition-all shrink-0 ${isFree
+                                  ? 'bg-gray-100 text-charcoal border-gray-300 hover:bg-gray-200'
                                   : 'bg-emerald-600 text-white border-emerald-600 hover:bg-emerald-700 shadow-xs'
-                              }`}
+                                }`}
                             >
                               {isFree ? 'إلغاء' : 'مجاني'}
                             </button>
@@ -6453,7 +6421,7 @@ export default function AdminDashboardModal({
           {/* TAB 8: USERS & RBAC PERMISSIONS MANAGEMENT (إدارة الحسابات والصلاحيات) */}
           {activeTab === 'users' && (
             <div className="space-y-6 text-right animate-in fade-in duration-300">
-              
+
               {/* Top Banner */}
               <div className="bg-gradient-to-r from-purple-900 via-indigo-900 to-slate-900 rounded-2xl p-5 text-white shadow-lg flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
                 <div>
@@ -6555,11 +6523,10 @@ export default function AdminDashboardModal({
                           key={role.id}
                           type="button"
                           onClick={() => setNewAccRole(role.id as any)}
-                          className={`p-3 rounded-xl border text-right transition-all cursor-pointer ${
-                            newAccRole === role.id
+                          className={`p-3 rounded-xl border text-right transition-all cursor-pointer ${newAccRole === role.id
                               ? 'bg-purple-600 text-white border-purple-600 shadow-sm'
                               : 'bg-white text-gray-800 border-purple-100 hover:bg-purple-50'
-                          }`}
+                            }`}
                         >
                           <div className="font-extrabold text-xs">{role.label}</div>
                           <div className={`text-[10px] mt-0.5 ${newAccRole === role.id ? 'text-purple-200' : 'text-gray-500'}`}>
@@ -6696,11 +6663,10 @@ export default function AdminDashboardModal({
                           key={role.id}
                           type="button"
                           onClick={() => setEditUserRole(role.id as any)}
-                          className={`p-3 rounded-xl border text-right transition-all cursor-pointer ${
-                            editUserRole === role.id
+                          className={`p-3 rounded-xl border text-right transition-all cursor-pointer ${editUserRole === role.id
                               ? 'bg-purple-600 text-white border-purple-600 shadow-sm'
                               : 'bg-white text-gray-800 border-purple-100 hover:bg-purple-50'
-                          }`}
+                            }`}
                         >
                           <div className="font-extrabold text-xs">{role.label}</div>
                           <div className={`text-[10px] mt-0.5 ${editUserRole === role.id ? 'text-purple-200' : 'text-gray-500'}`}>
@@ -6810,14 +6776,13 @@ export default function AdminDashboardModal({
                               <div className="text-[10px] text-gray-400">{usr.email}</div>
                             </td>
                             <td className="p-3">
-                              <span className={`px-2 py-0.5 rounded text-[11px] font-bold ${
-                                usr.role === 'admin' ? 'bg-amber-100 text-amber-900' :
-                                usr.role === 'designer' ? 'bg-indigo-100 text-indigo-900' :
-                                usr.role === 'staff' ? 'bg-purple-100 text-purple-900' : 'bg-gray-100 text-gray-800'
-                              }`}>
+                              <span className={`px-2 py-0.5 rounded text-[11px] font-bold ${usr.role === 'admin' ? 'bg-amber-100 text-amber-900' :
+                                  usr.role === 'designer' ? 'bg-indigo-100 text-indigo-900' :
+                                    usr.role === 'staff' ? 'bg-purple-100 text-purple-900' : 'bg-gray-100 text-gray-800'
+                                }`}>
                                 {usr.role === 'admin' ? '👑 أدمن' :
-                                 usr.role === 'designer' ? '🎨 مصمم' :
-                                 usr.role === 'staff' ? '👔 موظف' : '👤 عميل'}
+                                  usr.role === 'designer' ? '🎨 مصمم' :
+                                    usr.role === 'staff' ? '👔 موظف' : '👤 عميل'}
                               </span>
                             </td>
                             <td className="p-3 text-gray-500 font-mono">{usr.createdAt || 'قديم'}</td>
@@ -6867,7 +6832,7 @@ export default function AdminDashboardModal({
         {selectedInvoiceModalOrder && (
           <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-[60] flex items-center justify-center p-2 sm:p-4 overflow-y-auto">
             <div className="bg-white rounded-2xl w-full max-w-3xl shadow-2xl overflow-hidden border border-gray-200 text-right font-sans my-auto animate-in zoom-in-95 duration-200">
-              
+
               {/* Modal Top Control Bar (Hidden during window.print()) */}
               <div className="bg-gray-100 p-3 sm:p-4 border-b border-gray-200 flex justify-between items-center print:hidden">
                 <div className="flex items-center gap-2">
@@ -6899,7 +6864,7 @@ export default function AdminDashboardModal({
 
               {/* Printable Invoice Container Sheet */}
               <div id="printable-invoice" className="p-6 sm:p-8 bg-white space-y-6 text-charcoal text-xs sm:text-sm">
-                
+
                 {/* Official Letterhead Header */}
                 <div className="border-b-2 border-[#004D95] pb-4 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
                   <div className="space-y-1">
