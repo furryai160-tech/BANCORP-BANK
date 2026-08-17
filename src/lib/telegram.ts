@@ -1,4 +1,26 @@
 import { Order, WarrantyRequest } from '../types';
+import { supabase } from './supabase';
+
+async function getTelegramCredentials(): Promise<{ token: string; chatId: string }> {
+  let token = localStorage.getItem('morbido_telegram_token') || '';
+  let chatId = localStorage.getItem('morbido_telegram_chat_id') || '';
+
+  if (!token.trim() || !chatId.trim()) {
+    try {
+      const { data } = await supabase.from('store_data').select('data').eq('id', 'telegram_settings').maybeSingle();
+      if (data?.data?.token && data?.data?.chatId) {
+        token = data.data.token;
+        chatId = data.data.chatId;
+        localStorage.setItem('morbido_telegram_token', token);
+        localStorage.setItem('morbido_telegram_chat_id', chatId);
+      }
+    } catch (e) {
+      // ignore
+    }
+  }
+
+  return { token: token.trim(), chatId: chatId.trim() };
+}
 
 /**
  * Dispatches a detailed markdown message to the configured Telegram Bot
@@ -8,10 +30,9 @@ export async function sendTelegramOrderNotification(
   paymentMethod: 'cod' | 'fawaiterk', 
   isPaid: boolean
 ): Promise<{ success: boolean; message: string }> {
-  const token = localStorage.getItem('morbido_telegram_token') || '';
-  const chatId = localStorage.getItem('morbido_telegram_chat_id') || '';
+  const { token, chatId } = await getTelegramCredentials();
 
-  if (!token.trim() || !chatId.trim()) {
+  if (!token || !chatId) {
     return { 
       success: false, 
       message: 'لم يتم إرسال إشعار تلجرام لأن الإعدادات غير مكتملة في لوحة تحكم الأدمن.' 
@@ -77,10 +98,9 @@ export async function sendTelegramOrderNotification(
 export async function sendTelegramWarrantyNotification(
   warranty: WarrantyRequest
 ): Promise<{ success: boolean; message: string }> {
-  const token = localStorage.getItem('morbido_telegram_token') || '';
-  const chatId = localStorage.getItem('morbido_telegram_chat_id') || '';
+  const { token, chatId } = await getTelegramCredentials();
 
-  if (!token.trim() || !chatId.trim()) {
+  if (!token || !chatId) {
     return { 
       success: false, 
       message: 'لم يتم إرسال إشعار تلجرام لأن إعدادات البوت غير مكتملة.' 

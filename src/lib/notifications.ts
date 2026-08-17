@@ -1,4 +1,5 @@
 // Notifications & Audio Chime Utility for All Users (Admins, Designers, Staff, & Customers)
+import { addNotificationToSupabase } from './supabase';
 
 export interface AppNotification {
   id: string;
@@ -116,6 +117,9 @@ export function triggerAppNotification(notif: Omit<AppNotification, 'id' | 'time
     if (broadcastChannel) {
       broadcastChannel.postMessage({ type: 'NEW_NOTIFICATION', notif: newNotif });
     }
+
+    // Sync to Supabase cloud notifications
+    addNotificationToSupabase(newNotif).catch(() => {});
   } catch (e) {
     console.error('Save notification error:', e);
   }

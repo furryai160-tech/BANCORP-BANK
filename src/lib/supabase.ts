@@ -404,6 +404,26 @@ export async function syncSecurityCredentialsToSupabase(creds: { adminPhone?: st
   }
 }
 
+export async function fetchTelegramSettingsFromSupabase(): Promise<{ token?: string; chatId?: string } | null> {
+  try {
+    const data = await getStoreData('telegram_settings');
+    if (data && typeof data === 'object') {
+      return data;
+    }
+  } catch (err: any) {
+    console.warn("Supabase fetch telegram settings info:", err.message);
+  }
+  return null;
+}
+
+export async function syncTelegramSettingsToSupabase(settings: { token: string; chatId: string }) {
+  try {
+    await setStoreData('telegram_settings', settings);
+  } catch (err: any) {
+    console.warn("Supabase sync telegram settings info:", err.message);
+  }
+}
+
 
 /**
  * DATABASE CRUD HELPERS USING SUPABASE
@@ -689,73 +709,250 @@ export async function updateOrderStatusInSupabase(orderId: string, status: strin
 }
 
 // 5. Synchronize Warranty Requests Real-time
-export function subscribeToWarranties(onWarrantiesChange: (warranties: any[]) => void) {
-  let cancelled = false;
-  supabase.from('warranties').select('*').order('created_at', { ascending: false }).then(({ data }) => {
-    if (!cancelled && data) onWarrantiesChange(data);
-  });
+export function normalizeWarranty(w: any): WarrantyRequest {
+  if (!w || typeof w !== 'object') {
+    return {
+      id: 'FBW-' + Math.floor(100000 + Math.random() * 900000),
+      customerName: '',
+      phone: '',
+      productType: 'مرتبة طبية',
+      productName: '',
+      serialNumber: '',
+      invoiceNumber: '',
+      purchaseDate: new Date().toISOString().split('T')[0],
+      notes: '',
+      status: 'approved',
+      createdAt: new Date().toLocaleDateString('ar-EG'),
+    };
+  }
 
+  let formattedDate = '';
+  if (w.createdAt) {
+    formattedDate = String(w.createdAt);
+  } else if (w.created_at) {
+    try {
+      formattedDate = new Date(w.created_at).toLocaleDateString('ar-EG');
+    } catch {
+      formattedDate = String(w.created_at);
+    }
+  } else {
+    formattedDate = new Date().toLocaleDateString('ar-EG');
+  }
+
+  return {
+    id: String(w.id || 'FBW-' + Math.floor(100000 + Math.random() * 900000)),
+    customerName: String(w.customerName || w.customer_name || '').trim(),
+    phone: String(w.phone || '').trim(),
+    productType: String(w.productType || w.product_type || 'مرتبة طبية').trim(),
+    productName: String(w.productName || w.product_name || '').trim(),
+    serialNumber: String(w.serialNumber || w.serial_number || '').trim(),
+    invoiceNumber: String(w.invoiceNumber || w.invoice_number || '').trim(),
+    purchaseDate: String(w.purchaseDate || w.purchase_date || '').trim(),
+    notes: String(w.notes || '').trim(),
+    status: (w.status as any) || 'approved',
+    createdAt: formattedDate,
+  };
+}
+
+export function subscribeToWarranties(onWarrantiesChange: (warranties: WarrantyRequest[]) => void) {
+  let cancelled = false;
+
+  const refreshWarranties = async () => {
+    if (cancelled) return;
+    const list = await getWarrantiesFromDatabase();
+    if (!cancelled && list) {
+      onWarrantiesChange(list);
+    }
+  };
+
+  // Initial fetch
+  refreshWarranties();
+
+  // Listen to Postgres changes on 'warranties' table and 'store_data' table
   const channelId = `sub_warranties_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
   const channel = supabase.channel(channelId)
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'warranties' }, async () => {
-      const { data } = await supabase.from('warranties').select('*').order('created_at', { ascending: false });
-      if (!cancelled && data) onWarrantiesChange(data);
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'warranties' }, () => {
+      refreshWarranties();
+    })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'store_data', filter: 'id=eq.warranties' }, () => {
+      refreshWarranties();
     })
     .subscribe();
+
+  // Cross-tab BroadcastChannel listener
+  let bc: BroadcastChannel | null = null;
+  if (typeof BroadcastChannel !== 'undefined') {
+    try {
+      bc = new BroadcastChannel('morbido_warranties_channel');
+      bc.onmessage = () => {
+        refreshWarranties();
+      };
+    } catch (e) {
+      // ignore
+    }
+  }
+
+  // Window event listener
+  const handleLocalUpdate = () => {
+    refreshWarranties();
+  };
+  window.addEventListener('morbido-warranty-updated', handleLocalUpdate);
+  window.addEventListener('storage', (e) => {
+    if (e.key === 'morbido_warranties') {
+      refreshWarranties();
+    }
+  });
 
   return () => { 
     cancelled = true;
     supabase.removeChannel(channel); 
+    if (bc) bc.close();
+    window.removeEventListener('morbido-warranty-updated', handleLocalUpdate);
   };
 }
 
 export async function saveWarrantyToDatabase(warranty: WarrantyRequest): Promise<void> {
+  const norm = normalizeWarranty(warranty);
+
+  // 1. Update localStorage immediately for instantaneous response
+  try {
+    const local = JSON.parse(localStorage.getItem('morbido_warranties') || '[]');
+    const filtered = local.filter((item: any) => item.id !== norm.id);
+    filtered.unshift(norm);
+    localStorage.setItem('morbido_warranties', JSON.stringify(filtered));
+  } catch (err) {
+    console.error('Error updating local warranties:', err);
+  }
+
+  // 2. Broadcast immediately to any open tabs/windows
+  try {
+    window.dispatchEvent(new CustomEvent('morbido-warranty-updated', { detail: norm }));
+    if (typeof BroadcastChannel !== 'undefined') {
+      const bc = new BroadcastChannel('morbido_warranties_channel');
+      bc.postMessage({ type: 'NEW_WARRANTY', warranty: norm });
+      setTimeout(() => bc.close(), 1000);
+    }
+  } catch (e) {
+    // ignore
+  }
+
+  // 3. Upsert to Supabase 'warranties' table
   try {
     const wData = {
-      id: warranty.id,
-      customer_name: warranty.customerName,
-      phone: warranty.phone,
-      product_type: warranty.productType,
-      product_name: warranty.productName,
-      serial_number: warranty.serialNumber,
-      invoice_number: warranty.invoiceNumber,
-      purchase_date: warranty.purchaseDate,
-      notes: warranty.notes,
-      status: warranty.status || 'pending',
+      id: norm.id,
+      customer_name: norm.customerName,
+      phone: norm.phone,
+      product_type: norm.productType,
+      product_name: norm.productName,
+      serial_number: norm.serialNumber,
+      invoice_number: norm.invoiceNumber,
+      purchase_date: norm.purchaseDate,
+      notes: norm.notes,
+      status: norm.status || 'approved',
     };
     await supabase.from('warranties').upsert(wData, { onConflict: 'id' });
-
-    const local = JSON.parse(localStorage.getItem('morbido_warranties') || '[]');
-    local.push(warranty);
-    localStorage.setItem('morbido_warranties', JSON.stringify(local));
   } catch (err: any) {
-    console.warn("Supabase save warranty info:", err.message);
+    console.warn("Supabase save warranty to table info:", err.message);
+  }
+
+  // 4. Also sync to store_data('warranties') as a cloud JSON backup
+  try {
+    const currentStore = await getStoreData('warranties');
+    const items: any[] = Array.isArray(currentStore?.items) ? currentStore.items : [];
+    const filtered = items.filter((item: any) => item.id !== norm.id);
+    filtered.unshift(norm);
+    await setStoreData('warranties', { items: filtered.slice(0, 500) });
+  } catch (err: any) {
+    console.warn("Supabase backup sync warranty to store_data info:", err.message);
   }
 }
 
 export async function getWarrantiesFromDatabase(): Promise<WarrantyRequest[]> {
+  const warrantiesMap = new Map<string, WarrantyRequest>();
+
+  // 1. Try fetching from Supabase 'warranties' table
   try {
-    const { data } = await supabase.from('warranties').select('*').order('created_at', { ascending: false });
-    if (data && data.length > 0) {
-      return data.map(w => ({
-        id: w.id,
-        customerName: w.customer_name,
-        phone: w.phone,
-        productType: w.product_type,
-        productName: w.product_name,
-        serialNumber: w.serial_number,
-        invoiceNumber: w.invoice_number,
-        purchaseDate: w.purchase_date,
-        notes: w.notes || '',
-        status: w.status,
-        createdAt: w.created_at ? new Date(w.created_at).toLocaleDateString('ar-EG') : '',
-      }));
+    const { data, error } = await supabase.from('warranties').select('*').order('created_at', { ascending: false });
+    if (!error && data && data.length > 0) {
+      data.forEach(item => {
+        const norm = normalizeWarranty(item);
+        if (norm.id) warrantiesMap.set(norm.id, norm);
+      });
     }
   } catch (err: any) {
-    console.warn("Supabase fetch warranties info:", err.message);
+    console.warn("Supabase fetch warranties table info:", err.message);
   }
-  const local = JSON.parse(localStorage.getItem('morbido_warranties') || '[]');
-  return local.reverse();
+
+  // 2. Try fetching from store_data('warranties') cloud backup
+  try {
+    const storeData = await getStoreData('warranties');
+    if (storeData && Array.isArray(storeData.items)) {
+      storeData.items.forEach((item: any) => {
+        const norm = normalizeWarranty(item);
+        if (norm.id && !warrantiesMap.has(norm.id)) {
+          warrantiesMap.set(norm.id, norm);
+        }
+      });
+    }
+  } catch (err: any) {
+    console.warn("Supabase fetch store_data warranties info:", err.message);
+  }
+
+  // 3. Fallback / Merge with localStorage
+  try {
+    const local = JSON.parse(localStorage.getItem('morbido_warranties') || '[]');
+    if (Array.isArray(local)) {
+      local.forEach((item: any) => {
+        const norm = normalizeWarranty(item);
+        if (norm.id && !warrantiesMap.has(norm.id)) {
+          warrantiesMap.set(norm.id, norm);
+        }
+      });
+    }
+  } catch (e) {
+    // ignore
+  }
+
+  return Array.from(warrantiesMap.values());
+}
+
+export async function deleteWarrantyFromDatabase(warrantyId: string): Promise<void> {
+  // 1. Update localStorage
+  try {
+    const local = JSON.parse(localStorage.getItem('morbido_warranties') || '[]');
+    const filtered = local.filter((item: any) => item.id !== warrantyId);
+    localStorage.setItem('morbido_warranties', JSON.stringify(filtered));
+  } catch (err) {
+    console.error('Error updating local warranties:', err);
+  }
+
+  // 2. Delete from Supabase table
+  try {
+    await supabase.from('warranties').delete().eq('id', warrantyId);
+  } catch (err: any) {
+    console.warn("Supabase delete warranty table info:", err.message);
+  }
+
+  // 3. Delete from store_data('warranties')
+  try {
+    const currentStore = await getStoreData('warranties');
+    if (currentStore && Array.isArray(currentStore.items)) {
+      const filtered = currentStore.items.filter((item: any) => item.id !== warrantyId);
+      await setStoreData('warranties', { items: filtered });
+    }
+  } catch (err: any) {
+    console.warn("Supabase store_data delete warranty info:", err.message);
+  }
+
+  // 4. Notify all listeners
+  window.dispatchEvent(new CustomEvent('morbido-warranty-updated'));
+  if (typeof BroadcastChannel !== 'undefined') {
+    try {
+      const bc = new BroadcastChannel('morbido_warranties_channel');
+      bc.postMessage({ type: 'DELETE_WARRANTY', warrantyId });
+      setTimeout(() => bc.close(), 1000);
+    } catch (e) {}
+  }
 }
 
 // 6. Synchronize Notifications Real-time

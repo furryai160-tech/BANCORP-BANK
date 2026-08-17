@@ -8,7 +8,7 @@ import {
 } from 'lucide-react';
 import { Product, Order, Coupon, WarrantyRequest, ShippingConfig, StaffPermissions } from '../types';
 import { CATEGORIES, GOVERNORATES, DEFAULT_SHIPPING_CONFIG } from '../data';
-import { getOrdersFromDatabase, getWarrantiesFromDatabase, subscribeToOrders, subscribeToWarranties, updateOrderStatusInSupabase, syncSitePhrasesToSupabase, syncUsersToSupabase, subscribeToUsers, saveUserProfileToSupabase, syncSecurityCredentialsToSupabase, fetchSecurityCredentialsFromSupabase, getCurrentUserSync } from '../lib/supabase';
+import { getOrdersFromDatabase, getWarrantiesFromDatabase, subscribeToOrders, subscribeToWarranties, updateOrderStatusInSupabase, syncSitePhrasesToSupabase, syncUsersToSupabase, subscribeToUsers, saveUserProfileToSupabase, syncSecurityCredentialsToSupabase, fetchSecurityCredentialsFromSupabase, getCurrentUserSync, deleteWarrantyFromDatabase, saveWarrantyToDatabase, normalizeWarranty, syncTelegramSettingsToSupabase, fetchTelegramSettingsFromSupabase } from '../lib/supabase';
 import { sendTelegramTestMessage } from '../lib/telegram';
 import * as XLSX from 'xlsx';
 import QRCode from 'qrcode';
@@ -665,6 +665,84 @@ export default function AdminDashboardModal({
   // Digital Warranty & Invoices States
   const [warranties, setWarranties] = useState<WarrantyRequest[]>([]);
   const [invoiceSubTab, setInvoiceSubTab] = useState<'invoices' | 'warranties'>('invoices');
+  const [isRefreshingWarranties, setIsRefreshingWarranties] = useState(false);
+  const [showManualWarrantyModal, setShowManualWarrantyModal] = useState(false);
+  const [manualWarrantyData, setManualWarrantyData] = useState({
+    customerName: '',
+    phone: '',
+    productType: 'مرتبة طبية',
+    productName: '',
+    serialNumber: '',
+    invoiceNumber: '',
+    purchaseDate: new Date().toISOString().split('T')[0],
+    notes: '',
+  });
+
+  const handleManualWarrantySubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!manualWarrantyData.customerName.trim() || !manualWarrantyData.phone.trim() || !manualWarrantyData.productName.trim()) {
+      alert('يرجى ملء اسم العميل ورقم الموبايل واسم المنتج على الأقل.');
+      return;
+    }
+    const code = 'FBW-' + Math.floor(100000 + Math.random() * 900000);
+    const newW: WarrantyRequest = {
+      id: code,
+      customerName: manualWarrantyData.customerName.trim(),
+      phone: manualWarrantyData.phone.trim(),
+      productType: manualWarrantyData.productType.trim(),
+      productName: manualWarrantyData.productName.trim(),
+      serialNumber: manualWarrantyData.serialNumber.trim() || `MRB-${Date.now().toString().slice(-6)}`,
+      invoiceNumber: manualWarrantyData.invoiceNumber.trim() || `INV-${Date.now().toString().slice(-6)}`,
+      purchaseDate: manualWarrantyData.purchaseDate || new Date().toISOString().split('T')[0],
+      notes: manualWarrantyData.notes.trim(),
+      status: 'approved',
+      createdAt: new Date().toLocaleDateString('ar-EG'),
+    };
+
+    try {
+      await saveWarrantyToDatabase(newW);
+      setWarranties(prev => [newW, ...prev.filter(x => x.id !== newW.id)]);
+      setShowManualWarrantyModal(false);
+      setManualWarrantyData({
+        customerName: '',
+        phone: '',
+        productType: 'مرتبة طبية',
+        productName: '',
+        serialNumber: '',
+        invoiceNumber: '',
+        purchaseDate: new Date().toISOString().split('T')[0],
+        notes: '',
+      });
+      triggerToast(`🎉 تم إصدار وتفعيل شهادة الضمان (${code}) بنجاح!`);
+    } catch (err: any) {
+      alert('حدث خطأ أثناء حفظ الضمان: ' + (err.message || 'يرجى المحاولة مجدداً'));
+    }
+  };
+
+  const handleDeleteWarranty = async (id: string, name: string) => {
+    if (window.confirm(`هل أنت متأكد من رغبتك في حذف شهادة الضمان رقم (${id}) للعميل (${name}) نهائياً؟`)) {
+      try {
+        await deleteWarrantyFromDatabase(id);
+        setWarranties(prev => prev.filter(w => w.id !== id));
+        triggerToast('🗑️ تم حذف شهادة الضمان بنجاح.');
+      } catch (err: any) {
+        alert('تعذر حذف شهادة الضمان: ' + (err.message || 'خطأ غير معروف'));
+      }
+    }
+  };
+
+  const handleRefreshWarranties = async () => {
+    setIsRefreshingWarranties(true);
+    try {
+      const list = await getWarrantiesFromDatabase();
+      setWarranties(list);
+      triggerToast(`✅ تم تحديث سجل الضمان (${list.length}) شهادة.`);
+    } catch (e) {
+      console.error(e);
+    } finally {
+      setIsRefreshingWarranties(false);
+    }
+  };
 
   // Product Form states
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
@@ -1053,6 +1131,18 @@ export default function AdminDashboardModal({
   useEffect(() => {
     fetchOrders();
 
+    // Load cloud telegram settings if present
+    fetchTelegramSettingsFromSupabase().then(ts => {
+      if (ts?.token) {
+        setTelegramToken(ts.token);
+        localStorage.setItem('morbido_telegram_token', ts.token);
+      }
+      if (ts?.chatId) {
+        setTelegramChatId(ts.chatId);
+        localStorage.setItem('morbido_telegram_chat_id', ts.chatId);
+      }
+    });
+
     // Subscribe to Firebase Firestore for instant 100% real-time order & warranty updates
     // IMPORTANT: We merge with existing orders to preserve local status changes
     const unsubOrders = subscribeToOrders((fbOrders) => {
@@ -1074,14 +1164,25 @@ export default function AdminDashboardModal({
     });
 
     const unsubWarranties = subscribeToWarranties((fbWarranties) => {
-      if (fbWarranties && fbWarranties.length > 0) {
+      if (fbWarranties) {
         setWarranties(fbWarranties);
       }
     });
 
+    const handleWarrantyEvent = () => {
+      getWarrantiesFromDatabase().then(list => {
+        if (list) setWarranties(list);
+      });
+    };
+
+    window.addEventListener('morbido-warranty-updated', handleWarrantyEvent);
+    window.addEventListener('morbido-new-notification', handleWarrantyEvent);
+
     return () => {
       unsubOrders();
       unsubWarranties();
+      window.removeEventListener('morbido-warranty-updated', handleWarrantyEvent);
+      window.removeEventListener('morbido-new-notification', handleWarrantyEvent);
     };
   }, []);
 
@@ -1237,10 +1338,11 @@ export default function AdminDashboardModal({
     triggerToast('تم تغيير كلمة مرور قفل البوت بنجاح!');
   };
 
-  const handleSaveTelegram = () => {
+  const handleSaveTelegram = async () => {
     localStorage.setItem('morbido_telegram_token', telegramToken.trim());
     localStorage.setItem('morbido_telegram_chat_id', telegramChatId.trim());
-    triggerToast('تم حفظ إعدادات بوت تلجرام بنجاح.');
+    await syncTelegramSettingsToSupabase({ token: telegramToken.trim(), chatId: telegramChatId.trim() });
+    triggerToast('تم حفظ إعدادات بوت تلجرام بنجاح ومزامنتها سحابياً.');
   };
 
   const handleTestTelegram = async () => {
@@ -3312,9 +3414,24 @@ export default function AdminDashboardModal({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
-                    <div className="bg-white/15 px-3.5 py-2 rounded-xl text-xs font-black border border-white/10 text-emerald-300">
-                      كفالة معتمدة: ١٠ سنوات ضد الهبوط والعيوب
-                    </div>
+                    <button
+                      type="button"
+                      onClick={handleRefreshWarranties}
+                      disabled={isRefreshingWarranties}
+                      className="bg-white/20 hover:bg-white/30 text-white px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer border border-white/20"
+                    >
+                      <RefreshCw className={`w-4 h-4 ${isRefreshingWarranties ? 'animate-spin' : ''}`} />
+                      <span>{isRefreshingWarranties ? 'جاري التحديث...' : 'تحديث السجل'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setShowManualWarrantyModal(true)}
+                      className="bg-emerald-500 hover:bg-emerald-600 text-white px-4 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 transition-all cursor-pointer shadow-md"
+                    >
+                      <Plus className="w-4 h-4" />
+                      <span>إصدار ضمان يدوي</span>
+                    </button>
                   </div>
                 </div>
 
@@ -3335,17 +3452,158 @@ export default function AdminDashboardModal({
                 </div>
               </div>
 
+              {/* Modal for Manual Warranty Creation */}
+              {showManualWarrantyModal && (
+                <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+                  <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4 animate-in fade-in zoom-in duration-200">
+                    <div className="flex justify-between items-center border-b pb-3">
+                      <div className="flex items-center gap-2 text-emerald-800">
+                        <ShieldCheck className="w-6 h-6 text-emerald-600" />
+                        <h4 className="font-extrabold text-base">إصدار وتفعيل شهادة ضمان جديدة يدوياً</h4>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowManualWarrantyModal(false)}
+                        className="p-1 hover:bg-gray-100 rounded-full text-gray-400 hover:text-gray-700 cursor-pointer"
+                      >
+                        <X className="w-5 h-5" />
+                      </button>
+                    </div>
+
+                    <form onSubmit={handleManualWarrantySubmit} className="space-y-3 text-xs font-bold">
+                      <div>
+                        <label className="block text-gray-700 mb-1">اسم العميل *</label>
+                        <input
+                          type="text"
+                          required
+                          value={manualWarrantyData.customerName}
+                          onChange={e => setManualWarrantyData(prev => ({ ...prev, customerName: e.target.value }))}
+                          placeholder="مثال: أحمد محمد علي"
+                          className="w-full border border-gray-300 rounded-xl p-2.5 focus:ring-2 focus:ring-emerald-600 focus:outline-none"
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="block text-gray-700 mb-1">رقم الموبايل *</label>
+                          <input
+                            type="tel"
+                            required
+                            value={manualWarrantyData.phone}
+                            onChange={e => setManualWarrantyData(prev => ({ ...prev, phone: e.target.value }))}
+                            placeholder="010XXXXXXXX"
+                            className="w-full border border-gray-300 rounded-xl p-2.5 focus:ring-2 focus:ring-emerald-600 focus:outline-none font-mono"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-gray-700 mb-1">نوع المنتج</label>
+                          <select
+                            value={manualWarrantyData.productType}
+                            onChange={e => setManualWarrantyData(prev => ({ ...prev, productType: e.target.value }))}
+                            className="w-full border border-gray-300 rounded-xl p-2.5 focus:ring-2 focus:ring-emerald-600 focus:outline-none"
+                          >
+                            <option value="مرتبة طبية">مرتبة طبية (ضمان 10 سنوات)</option>
+                            <option value="مخدة ميموري فوم">مخدة ميموري فوم</option>
+                            <option value="لحاف فندقي فاخر">لحاف فندقي فاخر</option>
+                            <option value="ملاية استيك قطن">ملاية استيك قطن</option>
+                            <option value="منتج آخر">منتج آخر</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-gray-700 mb-1">اسم الموديل / المقاس *</label>
+                        <input
+                          type="text"
+                          required
+                          value={manualWarrantyData.productName}
+                          onChange={e => setManualWarrantyData(prev => ({ ...prev, productName: e.target.value }))}
+                          placeholder="مثال: مرتبة رويال بوكت انفرادي - مقاس 160×200"
+                          className="w-full border border-gray-300 rounded-xl p-2.5 focus:ring-2 focus:ring-emerald-600 focus:outline-none"
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="block text-gray-700 mb-1">رقم السيريال (S/N)</label>
+                          <input
+                            type="text"
+                            value={manualWarrantyData.serialNumber}
+                            onChange={e => setManualWarrantyData(prev => ({ ...prev, serialNumber: e.target.value }))}
+                            placeholder="MRB-MAT-XXXXXX"
+                            className="w-full border border-gray-300 rounded-xl p-2.5 focus:ring-2 focus:ring-emerald-600 focus:outline-none font-mono"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-gray-700 mb-1">رقم الفاتورة الأصلية</label>
+                          <input
+                            type="text"
+                            value={manualWarrantyData.invoiceNumber}
+                            onChange={e => setManualWarrantyData(prev => ({ ...prev, invoiceNumber: e.target.value }))}
+                            placeholder="INV-XXXXX"
+                            className="w-full border border-gray-300 rounded-xl p-2.5 focus:ring-2 focus:ring-emerald-600 focus:outline-none font-mono"
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-gray-700 mb-1">تاريخ الشراء</label>
+                        <input
+                          type="date"
+                          value={manualWarrantyData.purchaseDate}
+                          onChange={e => setManualWarrantyData(prev => ({ ...prev, purchaseDate: e.target.value }))}
+                          className="w-full border border-gray-300 rounded-xl p-2.5 focus:ring-2 focus:ring-emerald-600 focus:outline-none"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-gray-700 mb-1">ملاحظات إضافية</label>
+                        <textarea
+                          rows={2}
+                          value={manualWarrantyData.notes}
+                          onChange={e => setManualWarrantyData(prev => ({ ...prev, notes: e.target.value }))}
+                          placeholder="أي ملاحظات خاصة بالضمان..."
+                          className="w-full border border-gray-300 rounded-xl p-2.5 focus:ring-2 focus:ring-emerald-600 focus:outline-none"
+                        />
+                      </div>
+
+                      <div className="flex justify-end gap-2 pt-3 border-t">
+                        <button
+                          type="button"
+                          onClick={() => setShowManualWarrantyModal(false)}
+                          className="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl cursor-pointer"
+                        >
+                          إلغاء
+                        </button>
+                        <button
+                          type="submit"
+                          className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold cursor-pointer shadow-md"
+                        >
+                          تأكيد وتفعيل الضمان
+                        </button>
+                      </div>
+                    </form>
+                  </div>
+                </div>
+              )}
+
               {(() => {
                 const query = invoiceSearch.trim().toLowerCase();
                 const filteredWarranties = warranties.filter(w => {
                   if (!query) return true;
+                  const cName = w.customerName || (w as any).customer_name || '';
+                  const cPhone = w.phone || '';
+                  const cInv = w.invoiceNumber || (w as any).invoice_number || '';
+                  const cProd = w.productName || (w as any).product_name || '';
+                  const cSer = w.serialNumber || (w as any).serial_number || '';
+                  const cId = w.id || '';
                   return (
-                    (w.customerName || '').toLowerCase().includes(query) ||
-                    (w.phone || '').includes(query) ||
-                    (w.invoiceNumber || '').toLowerCase().includes(query) ||
-                    (w.productName || '').toLowerCase().includes(query) ||
-                    (w.serialNumber || '').toLowerCase().includes(query) ||
-                    (w.id || '').toLowerCase().includes(query)
+                    cName.toLowerCase().includes(query) ||
+                    cPhone.includes(query) ||
+                    String(cInv).toLowerCase().includes(query) ||
+                    cProd.toLowerCase().includes(query) ||
+                    cSer.toLowerCase().includes(query) ||
+                    cId.toLowerCase().includes(query)
                   );
                 });
 
@@ -3353,10 +3611,18 @@ export default function AdminDashboardModal({
                   return (
                     <div className="bg-gray-50 border border-gray-200 rounded-2xl p-12 text-center text-muted-gray space-y-3">
                       <ShieldCheck className="w-12 h-12 mx-auto text-gray-300" />
-                      <h4 className="font-extrabold text-charcoal text-base">لا توجد شهادات ضمان مفعّلة حالياً</h4>
+                      <h4 className="font-extrabold text-charcoal text-base">لا توجد شهادات ضمان مسجلة حالياً</h4>
                       <p className="text-xs max-w-md mx-auto">
-                        تظهر هنا جميع شهادات الضمان الرقمي التي قام عملاء الموقع بتفعيلها إلكترونياً لمراتبهم.
+                        تظهر هنا جميع شهادات الضمان الرقمي التي قام عملاء الموقع بتفعيلها إلكترونياً لمراتبهم أو التي تم إصدارها يدوياً.
                       </p>
+                      <button
+                        type="button"
+                        onClick={() => setShowManualWarrantyModal(true)}
+                        className="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-all cursor-pointer mt-2"
+                      >
+                        <Plus className="w-4 h-4" />
+                        <span>إصدار شهادة ضمان يدوياً الآن</span>
+                      </button>
                     </div>
                   );
                 }
@@ -3377,7 +3643,13 @@ export default function AdminDashboardModal({
 
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                       {filteredWarranties.map((w) => {
-                        const matchingOrder = orders.find(o => String(o.id) === String(w.invoiceNumber) || `INV-${o.id}` === String(w.invoiceNumber));
+                        const custName = w.customerName || (w as any).customer_name || 'عميل موربيدو';
+                        const custPhone = w.phone || 'غير مسجل';
+                        const prodName = w.productName || (w as any).product_name || w.productType || 'مرتبة طبية';
+                        const serialNum = w.serialNumber || (w as any).serial_number || 'غير محدد';
+                        const invoiceNum = w.invoiceNumber || (w as any).invoice_number || '—';
+                        const dateStr = w.purchaseDate || (w as any).purchase_date || w.createdAt || '—';
+                        const matchingOrder = orders.find(o => String(o.id) === String(invoiceNum) || `INV-${o.id}` === String(invoiceNum) || String(o.id) === String(w.invoiceNumber));
 
                         return (
                           <div key={w.id} className="bg-white border border-emerald-200 rounded-2xl p-5 shadow-sm hover:shadow-md transition-all space-y-3 relative overflow-hidden">
@@ -3386,38 +3658,55 @@ export default function AdminDashboardModal({
                                 <span className="text-[10px] font-extrabold text-emerald-800 bg-emerald-100 border border-emerald-300 px-2.5 py-1 rounded-full">
                                   ✅ ضمان فعّال ومعتمد (١٠ سنوات للمراتب)
                                 </span>
-                                <h4 className="font-extrabold text-sm text-charcoal mt-2">{w.customerName}</h4>
-                                <p className="text-xs font-mono text-gray-600">{w.phone}</p>
+                                <h4 className="font-extrabold text-sm text-charcoal mt-2">{custName}</h4>
+                                <p className="text-xs font-mono text-gray-600">{custPhone}</p>
                               </div>
-                              <div className="text-left">
+                              <div className="text-left flex flex-col items-end gap-1">
                                 <span className="text-[10px] text-gray-500 block">كود التفعيل:</span>
                                 <span className="text-xs font-mono font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded border border-amber-200">{w.id}</span>
+                                {isAdmin && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteWarranty(w.id, custName)}
+                                    className="text-red-500 hover:text-red-700 text-[11px] flex items-center gap-1 mt-1 p-1 hover:bg-red-50 rounded transition-colors cursor-pointer"
+                                    title="حذف شهادة الضمان"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                    <span>حذف</span>
+                                  </button>
+                                )}
                               </div>
                             </div>
 
                             <div className="grid grid-cols-2 gap-2 text-xs bg-gray-50 p-3 rounded-xl border border-gray-100">
                               <div>
                                 <span className="text-[10px] text-gray-500 block">المنتج المضمون:</span>
-                                <span className="font-bold text-charcoal">{w.productName || w.productType}</span>
+                                <span className="font-bold text-charcoal">{prodName}</span>
                               </div>
                               <div>
                                 <span className="text-[10px] text-gray-500 block">الرقم التسلسلي (S/N):</span>
-                                <span className="font-bold font-mono text-primary">{w.serialNumber || 'غير محدد'}</span>
+                                <span className="font-bold font-mono text-primary">{serialNum}</span>
                               </div>
                               <div>
-                                <span className="text-[10px] text-gray-500 block">رقم الفاتورة الأصلي:</span>
-                                <span className="font-bold font-mono text-emerald-800">INV-{w.invoiceNumber}</span>
+                                <span className="text-[10px] text-gray-500 block">رقم الفاتورة الأصلية:</span>
+                                <span className="font-bold font-mono text-emerald-800">{String(invoiceNum).startsWith('INV-') ? invoiceNum : `INV-${invoiceNum}`}</span>
                               </div>
                               <div>
                                 <span className="text-[10px] text-gray-500 block">تاريخ الشراء / التفعيل:</span>
-                                <span className="font-bold text-gray-700">{w.purchaseDate || w.createdAt}</span>
+                                <span className="font-bold text-gray-700">{dateStr}</span>
                               </div>
                             </div>
 
+                            {w.notes && (
+                              <div className="text-xs bg-amber-50/50 p-2 rounded-lg border border-amber-100 text-amber-900">
+                                <span className="font-bold">ملاحظات:</span> {w.notes}
+                              </div>
+                            )}
+
                             <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-gray-100">
                               <a
-                                href={`https://wa.me/20${w.phone?.replace(/^0/, '')}?text=${encodeURIComponent(
-                                  `أهلاً بك أ. ${w.customerName}\nشهادة ضمان مرتبتك الرقمية المعتمدة (١٠ سنوات) متوفرة ومسجلة بحسابك بنجاح.\nكود الضمان: ${w.id}\nرقم الفاتورة: INV-${w.invoiceNumber}\nشركة موربيدو للمراتب الطبية والمفروشات تتمنى لك نوماً هانئاً!`
+                                href={`https://wa.me/20${String(custPhone).replace(/^0/, '')}?text=${encodeURIComponent(
+                                  `أهلاً بك أ. ${custName}\nشهادة ضمان مرتبتك الرقمية المعتمدة (١٠ سنوات) متوفرة ومسجلة بحسابك بنجاح.\nكود الضمان: ${w.id}\nرقم الفاتورة: ${String(invoiceNum).startsWith('INV-') ? invoiceNum : `INV-${invoiceNum}`}\nشركة موربيدو للمراتب الطبية والمفروشات تتمنى لك نوماً هانئاً!`
                                 )}`}
                                 target="_blank"
                                 rel="noreferrer"
