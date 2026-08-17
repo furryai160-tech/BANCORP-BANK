@@ -4,12 +4,13 @@ import {
   X, ShoppingBag, Package, Send, Shield, Key, Plus, Trash2,
   Edit, CheckCircle2, AlertCircle, RefreshCw, UserCheck, Phone, Search, Eye,
   TrendingUp, Coins, Percent, Map, Settings, Star, FileSpreadsheet, UploadCloud,
-  Check, AlertTriangle, QrCode, Printer, Lock, Unlock, KeyRound, Receipt, FileText, ShieldCheck, Truck, MapPin, Sparkles, Bot, ShieldAlert, Award
+  Check, AlertTriangle, QrCode, Printer, Lock, Unlock, KeyRound, Receipt, FileText, ShieldCheck, Truck, MapPin, Sparkles, Bot, ShieldAlert, Award,
+  Users, UserPlus, Smartphone, MessageSquare
 } from 'lucide-react';
 import { Product, Order, Coupon, WarrantyRequest, ShippingConfig, StaffPermissions } from '../types';
 import { CATEGORIES, GOVERNORATES, DEFAULT_SHIPPING_CONFIG } from '../data';
 import { getOrdersFromDatabase, getWarrantiesFromDatabase, subscribeToOrders, subscribeToWarranties, updateOrderStatusInSupabase, updateOrderPaymentStatusInSupabase, syncSitePhrasesToSupabase, syncUsersToSupabase, subscribeToUsers, saveUserProfileToSupabase, syncSecurityCredentialsToSupabase, fetchSecurityCredentialsFromSupabase, getCurrentUserSync, deleteWarrantyFromDatabase, saveWarrantyToDatabase, normalizeWarranty, syncTelegramSettingsToSupabase, fetchTelegramSettingsFromSupabase, syncWarrantiesFromOrders } from '../lib/supabase';
-import { sendTelegramTestMessage } from '../lib/telegram';
+import { sendTelegramTestMessage, TelegramRecipient, DEFAULT_TELEGRAM_TOKEN } from '../lib/telegram';
 import * as XLSX from 'xlsx';
 import QRCode from 'qrcode';
 
@@ -267,9 +268,20 @@ export default function AdminDashboardModal({
   const [selectedInvoiceModalOrder, setSelectedInvoiceModalOrder] = useState<any | null>(null);
 
   // Telegram & Bot Security states
-  const [telegramToken, setTelegramToken] = useState(() => localStorage.getItem('morbido_telegram_token') || '');
+  const [telegramToken, setTelegramToken] = useState(() => localStorage.getItem('morbido_telegram_token') || DEFAULT_TELEGRAM_TOKEN);
   const [telegramChatId, setTelegramChatId] = useState(() => localStorage.getItem('morbido_telegram_chat_id') || '');
+  const [telegramRecipients, setTelegramRecipients] = useState<TelegramRecipient[]>(() => {
+    try {
+      return JSON.parse(localStorage.getItem('morbido_telegram_recipients') || '[]');
+    } catch {
+      return [];
+    }
+  });
+  const [newRecipientName, setNewRecipientName] = useState('');
+  const [newRecipientPhone, setNewRecipientPhone] = useState('');
+  const [newRecipientChatId, setNewRecipientChatId] = useState('');
   const [testingTelegram, setTestingTelegram] = useState(false);
+  const [testingRecipientId, setTestingRecipientId] = useState<string | null>(null);
 
   // Bot Lock Security states
   const [botLockPassword, setBotLockPassword] = useState<string>(() => localStorage.getItem('morbido_bot_lock_password') || '123456');
@@ -1161,6 +1173,10 @@ export default function AdminDashboardModal({
         setTelegramChatId(ts.chatId);
         localStorage.setItem('morbido_telegram_chat_id', ts.chatId);
       }
+      if (Array.isArray(ts?.recipients)) {
+        setTelegramRecipients(ts.recipients);
+        localStorage.setItem('morbido_telegram_recipients', JSON.stringify(ts.recipients));
+      }
     });
 
     // Subscribe to Firebase Firestore for instant 100% real-time order & warranty updates
@@ -1361,20 +1377,105 @@ export default function AdminDashboardModal({
   const handleSaveTelegram = async () => {
     localStorage.setItem('morbido_telegram_token', telegramToken.trim());
     localStorage.setItem('morbido_telegram_chat_id', telegramChatId.trim());
-    await syncTelegramSettingsToSupabase({ token: telegramToken.trim(), chatId: telegramChatId.trim() });
-    triggerToast('تم حفظ إعدادات بوت تلجرام بنجاح ومزامنتها سحابياً.');
+    localStorage.setItem('morbido_telegram_recipients', JSON.stringify(telegramRecipients));
+    await syncTelegramSettingsToSupabase({ 
+      token: telegramToken.trim(), 
+      chatId: telegramChatId.trim(),
+      recipients: telegramRecipients
+    });
+    triggerToast('تم حفظ إعدادات بوت تلجرام وقائمة المستلمين بنجاح ومزامنتها سحابياً.');
+  };
+
+  const handleAddRecipient = async () => {
+    if (!newRecipientChatId.trim()) {
+      alert('الرجاء إدخال معرف شات التلجرام (Chat ID) للشخص أو الرقم المراد إضافته.');
+      return;
+    }
+    const cleanChatId = newRecipientChatId.trim();
+    const newR: TelegramRecipient = {
+      id: 'rec_' + Date.now(),
+      name: newRecipientName.trim() || `مسؤول مبيعات (${telegramRecipients.length + 1})`,
+      phone: newRecipientPhone.trim() || undefined,
+      chatId: cleanChatId,
+      active: true
+    };
+    const updated = [...telegramRecipients, newR];
+    setTelegramRecipients(updated);
+    localStorage.setItem('morbido_telegram_recipients', JSON.stringify(updated));
+    await syncTelegramSettingsToSupabase({
+      token: telegramToken.trim(),
+      chatId: telegramChatId.trim(),
+      recipients: updated
+    });
+    setNewRecipientName('');
+    setNewRecipientPhone('');
+    setNewRecipientChatId('');
+    triggerToast('تمت إضافة المسؤول لقائمة استقبال الطلبات بنجاح!');
+  };
+
+  const handleDeleteRecipient = async (id: string) => {
+    if (!window.confirm('هل أنت متأكد من حذف هذا المسؤول من قائمة استقبال الطلبات؟')) return;
+    const updated = telegramRecipients.filter(r => r.id !== id);
+    setTelegramRecipients(updated);
+    localStorage.setItem('morbido_telegram_recipients', JSON.stringify(updated));
+    await syncTelegramSettingsToSupabase({
+      token: telegramToken.trim(),
+      chatId: telegramChatId.trim(),
+      recipients: updated
+    });
+    triggerToast('تم حذف المسؤول من قائمة الاستقبال.');
+  };
+
+  const handleToggleRecipient = async (id: string) => {
+    const updated = telegramRecipients.map(r => r.id === id ? { ...r, active: !r.active } : r);
+    setTelegramRecipients(updated);
+    localStorage.setItem('morbido_telegram_recipients', JSON.stringify(updated));
+    await syncTelegramSettingsToSupabase({
+      token: telegramToken.trim(),
+      chatId: telegramChatId.trim(),
+      recipients: updated
+    });
+    triggerToast('تم تحديث حالة استلام الطلبات للمسؤول.');
+  };
+
+  const handleTestSpecificRecipient = async (r: TelegramRecipient) => {
+    if (!telegramToken.trim()) {
+      alert('الرجاء إدخال وحفظ توكن البوت أولاً.');
+      return;
+    }
+    setTestingRecipientId(r.id);
+    const res = await sendTelegramTestMessage(telegramToken.trim(), r.chatId, r.name);
+    setTestingRecipientId(null);
+    if (res.success) {
+      triggerToast(`تم إرسال الرسالة التجريبية بنجاح إلى "${r.name}" على حسابه في تلجرام!`);
+    } else {
+      alert(`فشل الإرسال إلى ${r.name}:\n${res.message}`);
+    }
   };
 
   const handleTestTelegram = async () => {
-    if (!telegramToken.trim() || !telegramChatId.trim()) {
-      alert('الرجاء إدخال التوكن ومعرف الشات أولاً لتجربة الربط.');
+    if (!telegramToken.trim()) {
+      alert('الرجاء إدخال توكن البوت أولاً لتجربة الربط.');
       return;
     }
+    
+    // Gather all target chat IDs (primary + active recipients)
+    const targetIds: string[] = [];
+    if (telegramChatId.trim()) targetIds.push(telegramChatId.trim());
+    telegramRecipients.forEach(r => {
+      if (r.active !== false && r.chatId.trim()) targetIds.push(r.chatId.trim());
+    });
+
+    if (targetIds.length === 0) {
+      alert('الرجاء إدخال معرف شات (Chat ID) رئيسي أو إضافة مسؤول واحد على الأقل في القائمة.');
+      return;
+    }
+
     setTestingTelegram(true);
-    const res = await sendTelegramTestMessage(telegramToken.trim(), telegramChatId.trim());
+    const res = await sendTelegramTestMessage(telegramToken.trim(), targetIds);
     setTestingTelegram(false);
     if (res.success) {
-      triggerToast('تم إرسال الرسالة التجريبية بنجاح! تفقد تطبيق تلجرام.');
+      triggerToast(res.message || 'تم إرسال الرسالة التجريبية بنجاح! تفقد تطبيق تلجرام.');
     } else {
       alert(`فشل إرسال الرسالة التجريبية:\n${res.message}`);
     }
@@ -4603,41 +4704,184 @@ export default function AdminDashboardModal({
                     </form>
                   )}
 
-                  {/* Bot Configuration Form */}
-                  <div className="bg-primary/5 p-4 rounded-2xl border border-primary/20 space-y-2">
-                    <h4 className="font-black text-primary text-sm sm:text-base">ربط إشعارات المبيعات بتطبيق تلجرام (Telegram)</h4>
-                    <p className="text-xs sm:text-sm text-muted-gray leading-relaxed">
-                      بمجرد إضافة توكن بوت التلجرام ومعرف الشات الخاص بقناتك أو حسابك، ستصلك كافة الطلبات الجديدة وتفاصيلها (سواء كاش عند الاستلام أو بالبطاقة الائتمانية) لحظة بلحظة مع نغمة التنبيه!
-                    </p>
-                  </div>
+                  <div className="space-y-6">
 
-                  <div className="space-y-4">
-                    <div>
-                      <label className="text-xs font-black text-charcoal block mb-1">توكن بوت التلجرام (Telegram Bot Token)</label>
-                      <input
-                        type="text"
-                        value={telegramToken}
-                        onChange={(e) => setTelegramToken(e.target.value)}
-                        placeholder="مثال: 123456789:ABCdefGhIJKlmNoPQRsTUVwxyZ"
-                        className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-2.5 text-xs sm:text-sm focus:ring-1 focus:ring-primary focus:outline-none focus:bg-white text-left font-mono"
-                      />
+                    {/* Multi-Admin Recipients Management Section */}
+                    <div className="bg-white rounded-2xl border-2 border-primary/20 p-4 sm:p-5 space-y-4 shadow-sm">
+                      <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+                        <div className="flex items-center gap-2">
+                          <div className="w-8 h-8 rounded-xl bg-primary/10 flex items-center justify-center text-primary font-bold">
+                            <Users className="w-4 h-4" />
+                          </div>
+                          <div>
+                            <h5 className="text-xs sm:text-sm font-black text-charcoal">
+                              أرقام ومسؤولو استقبال الطلبات المشتركون
+                            </h5>
+                            <p className="text-[11px] text-muted-gray">
+                              أي شخص أو رقم يتم إضافته هنا ستصله جميع الطلبات وتنبيهات الضمان تلقائياً
+                            </p>
+                          </div>
+                        </div>
+                        <span className="bg-primary/10 text-primary text-xs font-black px-2.5 py-1 rounded-full">
+                          {telegramRecipients.length} مسؤولين
+                        </span>
+                      </div>
+
+                      {/* How to get Chat ID Guide Accordion/Box */}
+                      <div className="bg-amber-50/70 border border-amber-200/80 rounded-xl p-3 text-[11px] sm:text-xs text-amber-900 leading-relaxed space-y-1.5">
+                        <div className="font-bold flex items-center gap-1.5 text-amber-950">
+                          <Smartphone className="w-4 h-4 text-amber-600 shrink-0" />
+                          <span>كيف يربط أي شخص / رقم موبايل حسابه بالبوت في 10 ثوانٍ؟</span>
+                        </div>
+                        <ol className="list-decimal list-inside space-y-1 text-amber-800 pr-1">
+                          <li>يفتح تطبيق تلجرام ويبحث عن البوت الخاص بك ويضغط <strong>بدء (Start)</strong>.</li>
+                          <li>لمعرفة رقم المعرف (Chat ID): يفتح بوت <strong>@userinfobot</strong> في تلجرام وينسخ رقم الـ <strong>Id</strong>.</li>
+                          <li>اكتب اسمه ورقم هاتفه وضع الـ <strong>Chat ID</strong> في الخانات بالأسفل واضغط <strong>"إضافة إلى القائمة"</strong>.</li>
+                        </ol>
+                      </div>
+
+                      {/* Add New Recipient Form */}
+                      <div className="bg-gray-50 p-3.5 rounded-xl border border-gray-200 space-y-3">
+                        <h6 className="text-xs font-black text-charcoal flex items-center gap-1.5">
+                          <UserPlus className="w-4 h-4 text-primary" />
+                          إضافة رقم / مسؤول جديد لاستقبال الطلبات:
+                        </h6>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                          <div>
+                            <label className="text-[10px] font-bold text-muted-gray block mb-1">اسم المسؤول / المسمى</label>
+                            <input
+                              type="text"
+                              value={newRecipientName}
+                              onChange={(e) => setNewRecipientName(e.target.value)}
+                              placeholder="مثال: أحمد (مدير المبيعات)"
+                              className="w-full bg-white border border-gray-200 rounded-lg px-3 py-2 text-xs focus:ring-1 focus:ring-primary focus:outline-none"
+                            />
+                          </div>
+                          <div>
+                            <label className="text-[10px] font-bold text-muted-gray block mb-1">رقم الموبايل (اختياري)</label>
+                            <input
+                              type="text"
+                              value={newRecipientPhone}
+                              onChange={(e) => setNewRecipientPhone(e.target.value)}
+                              placeholder="01012345678"
+                              className="w-full bg-white border border-gray-200 rounded-lg px-3 py-2 text-xs focus:ring-1 focus:ring-primary focus:outline-none text-left"
+                            />
+                          </div>
+                          <div>
+                            <label className="text-[10px] font-black text-primary block mb-1">معرف شات التلجرام (Chat ID) *</label>
+                            <input
+                              type="text"
+                              value={newRecipientChatId}
+                              onChange={(e) => setNewRecipientChatId(e.target.value)}
+                              placeholder="مثال: 987654321"
+                              className="w-full bg-white border border-primary/30 rounded-lg px-3 py-2 text-xs focus:ring-1 focus:ring-primary focus:outline-none text-left font-mono"
+                            />
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={handleAddRecipient}
+                          className="w-full bg-primary hover:bg-primary-hover text-white text-xs font-black py-2.5 rounded-lg transition-all flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
+                        >
+                          <Plus className="w-4 h-4" />
+                          <span>إضافة وتفعيل هذا الرقم فوراً لاستقبال الطلبات</span>
+                        </button>
+                      </div>
+
+                      {/* Recipients List */}
+                      <div className="space-y-2 pt-1">
+                        <label className="text-xs font-black text-charcoal block">
+                          المسؤولون والأرقام المفعلة حالياً ({telegramRecipients.length}):
+                        </label>
+
+                        {telegramRecipients.length === 0 ? (
+                          <div className="text-center py-6 border-2 border-dashed border-gray-200 rounded-xl bg-gray-50/50">
+                            <Users className="w-8 h-8 text-gray-300 mx-auto mb-1.5" />
+                            <p className="text-xs font-bold text-muted-gray">لم تقم بإضافة مسؤولين فرعيين بعد.</p>
+                            <p className="text-[10px] text-gray-400 mt-0.5">
+                              أضف أرقام فريق المبيعات من النموذج أعلاه لتصلهم كل الطلبات في نفس اللحظة.
+                            </p>
+                          </div>
+                        ) : (
+                          <div className="space-y-2">
+                            {telegramRecipients.map((rec, index) => (
+                              <div
+                                key={rec.id || index}
+                                className={`flex flex-col sm:flex-row sm:items-center justify-between p-3 rounded-xl border transition-all gap-2.5 ${
+                                  rec.active !== false
+                                    ? 'bg-white border-gray-200 hover:border-primary/40 shadow-sm'
+                                    : 'bg-gray-100/70 border-gray-200 opacity-60'
+                                }`}
+                              >
+                                <div className="flex items-center gap-2.5">
+                                  <div className={`w-8 h-8 rounded-full flex items-center justify-center font-black text-xs shrink-0 ${
+                                    rec.active !== false ? 'bg-primary/10 text-primary' : 'bg-gray-200 text-gray-500'
+                                  }`}>
+                                    {index + 1}
+                                  </div>
+                                  <div>
+                                    <div className="flex items-center gap-2">
+                                      <span className="text-xs font-black text-charcoal">{rec.name}</span>
+                                      {rec.phone && (
+                                        <span className="text-[10px] bg-gray-100 text-gray-600 px-2 py-0.5 rounded font-mono">
+                                          {rec.phone}
+                                        </span>
+                                      )}
+                                      <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full ${
+                                        rec.active !== false ? 'bg-emerald-100 text-emerald-700' : 'bg-gray-200 text-gray-500'
+                                      }`}>
+                                        {rec.active !== false ? 'مفعل ويستقبل' : 'متوقف'}
+                                      </span>
+                                    </div>
+                                    <div className="text-[11px] text-muted-gray font-mono mt-0.5">
+                                      Chat ID: <span className="font-bold text-charcoal">{rec.chatId}</span>
+                                    </div>
+                                  </div>
+                                </div>
+
+                                <div className="flex items-center gap-1.5 self-end sm:self-center">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleTestSpecificRecipient(rec)}
+                                    disabled={testingRecipientId === rec.id}
+                                    title="إرسال رسالة تجريبية لهذا المسؤول للتأكد من ربط حسابه"
+                                    className="px-2.5 py-1.5 bg-primary/10 hover:bg-primary/20 text-primary rounded-lg text-[11px] font-bold transition-all flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                  >
+                                    <RefreshCw className={`w-3 h-3 ${testingRecipientId === rec.id ? 'animate-spin' : ''}`} />
+                                    <span>تجربة إرسال</span>
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    onClick={() => handleToggleRecipient(rec.id)}
+                                    title={rec.active !== false ? 'إيقاف الاستلام مؤقتاً' : 'تفعيل الاستلام'}
+                                    className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                                      rec.active !== false
+                                        ? 'bg-amber-100 hover:bg-amber-200 text-amber-800'
+                                        : 'bg-emerald-100 hover:bg-emerald-200 text-emerald-800'
+                                    }`}
+                                  >
+                                    {rec.active !== false ? 'إيقاف' : 'تفعيل'}
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteRecipient(rec.id)}
+                                    title="حذف هذا المسؤول"
+                                    className="p-1.5 bg-red-50 hover:bg-red-100 text-red-600 rounded-lg transition-all cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
                     </div>
 
-                    <div>
-                      <label className="text-xs font-black text-charcoal block mb-1">معرف شات التلجرام (Telegram Chat ID)</label>
-                      <input
-                        type="text"
-                        value={telegramChatId}
-                        onChange={(e) => setTelegramChatId(e.target.value)}
-                        placeholder="مثال: -100123456789 أو 123456789"
-                        className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-2.5 text-xs sm:text-sm focus:ring-1 focus:ring-primary focus:outline-none focus:bg-white text-left font-mono"
-                      />
-                      <span className="text-[10px] text-muted-gray mt-1 block">
-                        * تأكد من إدخال البوت كمسؤول (Admin) في القناة أو المجموعة، أو بدء محادثة مباشرة معه أولاً إذا كان حساب شخصي.
-                      </span>
-                    </div>
-
-                    <div className="pt-4 flex gap-3">
+                    {/* Master Action Buttons */}
+                    <div className="pt-2 flex flex-col sm:flex-row gap-3">
                       <button
                         type="button"
                         onClick={handleTestTelegram}
@@ -4645,7 +4889,7 @@ export default function AdminDashboardModal({
                         className="flex-1 border border-primary hover:bg-primary/5 text-primary py-2.5 rounded-xl font-bold text-xs sm:text-sm transition-all flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
                       >
                         <RefreshCw className={`w-4 h-4 ${testingTelegram ? 'animate-spin' : ''}`} />
-                        <span>إرسال رسالة تجريبية للبوت</span>
+                        <span>إرسال رسالة تجريبية لجميع الأرقام المضافة</span>
                       </button>
                       <button
                         type="button"
@@ -4653,7 +4897,7 @@ export default function AdminDashboardModal({
                         className="flex-1 bg-primary hover:bg-primary-hover text-white py-2.5 rounded-xl font-bold text-xs sm:text-sm shadow-md transition-all flex items-center justify-center gap-1.5 cursor-pointer"
                       >
                         <CheckCircle2 className="w-4 h-4" />
-                        <span>حفظ وتفعيل الإعدادات</span>
+                        <span>حفظ ومزامنة كافة الإعدادات سحابياً</span>
                       </button>
                     </div>
                   </div>

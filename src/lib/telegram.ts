@@ -1,41 +1,106 @@
 import { Order, WarrantyRequest } from '../types';
 import { supabase } from './supabase';
 
-async function getTelegramCredentials(): Promise<{ token: string; chatId: string }> {
-  let token = localStorage.getItem('morbido_telegram_token') || '';
-  let chatId = localStorage.getItem('morbido_telegram_chat_id') || '';
+export interface TelegramRecipient {
+  id: string;
+  name: string;
+  chatId: string;
+  phone?: string;
+  active?: boolean;
+}
 
-  if (!token.trim() || !chatId.trim()) {
+export interface TelegramSettings {
+  token: string;
+  chatId: string; // primary / legacy
+  chatIds?: string[];
+  recipients?: TelegramRecipient[];
+}
+
+export const DEFAULT_TELEGRAM_TOKEN = '7870674705:AAGQo-TSaBH2ritEEVixW6bjSMYS8hzqzbs';
+
+export async function getTelegramCredentials(): Promise<{ token: string; chatIds: string[]; recipients: TelegramRecipient[] }> {
+  let token = localStorage.getItem('morbido_telegram_token') || DEFAULT_TELEGRAM_TOKEN;
+  let chatId = localStorage.getItem('morbido_telegram_chat_id') || '';
+  let recipients: TelegramRecipient[] = [];
+
+  try {
+    const rawRecipients = localStorage.getItem('morbido_telegram_recipients');
+    if (rawRecipients) {
+      recipients = JSON.parse(rawRecipients);
+    }
+  } catch (e) {
+    recipients = [];
+  }
+
+  // If local storage is empty or needs refresh, fetch from cloud
+  if (!chatId.trim() && recipients.length === 0) {
     try {
       const { data } = await supabase.from('store_data').select('data').eq('id', 'telegram_settings').maybeSingle();
-      if (data?.data?.token && data?.data?.chatId) {
-        token = data.data.token;
-        chatId = data.data.chatId;
-        localStorage.setItem('morbido_telegram_token', token);
-        localStorage.setItem('morbido_telegram_chat_id', chatId);
+      if (data?.data) {
+        if (data.data.token) {
+          token = data.data.token;
+          localStorage.setItem('morbido_telegram_token', token);
+        }
+        if (data.data.chatId) {
+          chatId = data.data.chatId;
+          localStorage.setItem('morbido_telegram_chat_id', chatId);
+        }
+        if (Array.isArray(data.data.recipients)) {
+          recipients = data.data.recipients;
+          localStorage.setItem('morbido_telegram_recipients', JSON.stringify(recipients));
+        }
       }
     } catch (e) {
       // ignore
     }
   }
 
-  return { token: token.trim(), chatId: chatId.trim() };
+  if (!token.trim()) {
+    token = DEFAULT_TELEGRAM_TOKEN;
+  }
+
+  // Collect all unique active chat IDs
+  const allIdsSet = new Set<string>();
+
+  // Add primary chatId (support comma/newline separation if user typed multiple in the main box)
+  if (chatId && chatId.trim()) {
+    chatId.split(/[,\n\s]+/).forEach(id => {
+      const trimmed = id.trim();
+      if (trimmed) allIdsSet.add(trimmed);
+    });
+  }
+
+  // Add all active recipients
+  recipients.forEach(r => {
+    if (r.active !== false && r.chatId && r.chatId.trim()) {
+      r.chatId.split(/[,\n\s]+/).forEach(id => {
+        const trimmed = id.trim();
+        if (trimmed) allIdsSet.add(trimmed);
+      });
+    }
+  });
+
+  return { 
+    token: token.trim(), 
+    chatIds: Array.from(allIdsSet),
+    recipients 
+  };
 }
 
 /**
- * Dispatches a detailed markdown message to the configured Telegram Bot
+ * Dispatches a detailed markdown message to all configured Telegram recipients
  */
 export async function sendTelegramOrderNotification(
   order: Order, 
   paymentMethod: 'cod' | 'fawaiterk', 
   isPaid: boolean
-): Promise<{ success: boolean; message: string }> {
-  const { token, chatId } = await getTelegramCredentials();
+): Promise<{ success: boolean; message: string; count?: number }> {
+  const { token, chatIds } = await getTelegramCredentials();
 
-  if (!token || !chatId) {
+  if (!token || chatIds.length === 0) {
     return { 
       success: false, 
-      message: 'لم يتم إرسال إشعار تلجرام لأن الإعدادات غير مكتملة في لوحة تحكم الأدمن.' 
+      message: 'لم يتم إرسال إشعار تلجرام لأن الإعدادات أو أرقام المستلمين غير مكتملة في لوحة تحكم الأدمن.' 
     };
   }
 
@@ -69,26 +134,38 @@ export async function sendTelegramOrderNotification(
                `💰 *الإجمالي المستحق:* ${order.total.toLocaleString('ar-EG')} جنيه مصري\n\n` +
                `📅 _تاريخ الطلب: ${order.createdAt}_`;
 
-  try {
-    const url = `https://api.telegram.org/bot${token}/sendMessage`;
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        chat_id: chatId,
-        text: text,
-        parse_mode: 'Markdown',
-      }),
-    });
-    const result = await response.json();
-    if (!result.ok) {
-      return { success: false, message: result.description || 'خطأ من سيرفر تلجرام' };
+  const url = `https://api.telegram.org/bot${token}/sendMessage`;
+  let sentCount = 0;
+  let lastError = '';
+
+  for (const cid of chatIds) {
+    try {
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          chat_id: cid,
+          text: text,
+          parse_mode: 'Markdown',
+        }),
+      });
+      const result = await response.json();
+      if (result.ok) {
+        sentCount++;
+      } else {
+        lastError = result.description || 'خطأ من سيرفر تلجرام';
+      }
+    } catch (err: any) {
+      lastError = err.message || 'فشل الاتصال بسيرفر تلجرام.';
     }
-    return { success: true, message: 'تم إرسال إشعار الطلب بنجاح للبوت.' };
-  } catch (err: any) {
-    return { success: false, message: err.message || 'فشل الاتصال بسيرفر تلجرام.' };
+  }
+
+  if (sentCount > 0) {
+    return { success: true, message: `تم إرسال إشعار الطلب بنجاح إلى ${sentCount} من المسؤولين/المستلمين.`, count: sentCount };
+  } else {
+    return { success: false, message: lastError || 'فشل إرسال الإشعار لجميع المستلمين.' };
   }
 }
 
@@ -97,13 +174,13 @@ export async function sendTelegramOrderNotification(
  */
 export async function sendTelegramWarrantyNotification(
   warranty: WarrantyRequest
-): Promise<{ success: boolean; message: string }> {
-  const { token, chatId } = await getTelegramCredentials();
+): Promise<{ success: boolean; message: string; count?: number }> {
+  const { token, chatIds } = await getTelegramCredentials();
 
-  if (!token || !chatId) {
+  if (!token || chatIds.length === 0) {
     return { 
       success: false, 
-      message: 'لم يتم إرسال إشعار تلجرام لأن إعدادات البوت غير مكتملة.' 
+      message: 'لم يتم إرسال إشعار تلجرام لأن إعدادات البوت أو المستلمين غير مكتملة.' 
     };
   }
 
@@ -119,59 +196,95 @@ export async function sendTelegramWarrantyNotification(
                (warranty.notes ? `*ملاحظات العميل:* ${warranty.notes}\n` : '') +
                `\n⏰ _تاريخ التفعيل: ${new Date(warranty.createdAt).toLocaleString('ar-EG')}_`;
 
-  try {
-    const url = `https://api.telegram.org/bot${token}/sendMessage`;
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        chat_id: chatId,
-        text: text,
-        parse_mode: 'Markdown',
-      }),
-    });
-    const result = await response.json();
-    if (!result.ok) {
-      return { success: false, message: result.description || 'خطأ من سيرفر تلجرام' };
+  const url = `https://api.telegram.org/bot${token}/sendMessage`;
+  let sentCount = 0;
+  let lastError = '';
+
+  for (const cid of chatIds) {
+    try {
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          chat_id: cid,
+          text: text,
+          parse_mode: 'Markdown',
+        }),
+      });
+      const result = await response.json();
+      if (result.ok) {
+        sentCount++;
+      } else {
+        lastError = result.description || 'خطأ من سيرفر تلجرام';
+      }
+    } catch (err: any) {
+      lastError = err.message || 'فشل الاتصال بسيرفر تلجرام.';
     }
-    return { success: true, message: 'تم إرسال إشعار الضمان بنجاح للبوت.' };
-  } catch (err: any) {
-    return { success: false, message: err.message || 'فشل الاتصال بسيرفر تلجرام.' };
+  }
+
+  if (sentCount > 0) {
+    return { success: true, message: `تم إرسال إشعار الضمان بنجاح إلى ${sentCount} من المسؤولين.`, count: sentCount };
+  } else {
+    return { success: false, message: lastError || 'فشل الاتصال بسيرفر تلجرام.' };
   }
 }
 
 /**
- * Sends a custom test message to verify Telegram bot setup
+ * Sends a custom test message to verify Telegram bot setup to single or multiple chat IDs
  */
 export async function sendTelegramTestMessage(
   token: string, 
-  chatId: string
-): Promise<{ success: boolean; message: string }> {
-  const text = `👋 *رسالة تجريبية من لوحة تحكم موربيدو!*\n\n` +
-               `مبروك! لقد قمت بربط البوت بنجاح ومستعد لاستقبال طلبات العملاء الآن.\n` +
-               `⏰ _الوقت: ${new Date().toLocaleTimeString('ar-EG')}_`;
+  targetChatId: string | string[],
+  recipientName?: string
+): Promise<{ success: boolean; message: string; count?: number }> {
+  const ids = Array.isArray(targetChatId) ? targetChatId : targetChatId.split(/[,\n\s]+/).filter(Boolean);
+  
+  if (ids.length === 0) {
+    return { success: false, message: 'الرجاء إدخال معرف الشات (Chat ID) أولاً.' };
+  }
 
-  try {
-    const url = `https://api.telegram.org/bot${token}/sendMessage`;
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        chat_id: chatId,
-        text: text,
-        parse_mode: 'Markdown',
-      }),
-    });
-    const result = await response.json();
-    if (!result.ok) {
-      return { success: false, message: result.description || 'خطأ من سيرفر تلجرام' };
+  const greeting = recipientName ? `مرحباً بك يا ${recipientName}!` : `👋 *رسالة تجريبية من لوحة تحكم موربيدو!*`;
+  const text = `${greeting}\n\n` +
+               `مبروك! لقد تم ربط رقمك/حسابك بالبوت بنجاح وستصلك طلبات المتجر هنا لحظة بلحظة.\n` +
+               `⏰ _الوقت: ${new Date().toLocaleTimeString('ar-EG')} - ${new Date().toLocaleDateString('ar-EG')}_`;
+
+  const url = `https://api.telegram.org/bot${token}/sendMessage`;
+  let sentCount = 0;
+  let lastError = '';
+
+  for (const cid of ids) {
+    try {
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          chat_id: cid,
+          text: text,
+          parse_mode: 'Markdown',
+        }),
+      });
+      const result = await response.json();
+      if (result.ok) {
+        sentCount++;
+      } else {
+        lastError = result.description || 'خطأ من سيرفر تلجرام';
+      }
+    } catch (err: any) {
+      lastError = err.message || 'فشل الاتصال بسيرفر تلجرام.';
     }
-    return { success: true, message: 'تم إرسال الرسالة التجريبية بنجاح!' };
-  } catch (err: any) {
-    return { success: false, message: err.message || 'فشل الاتصال بسيرفر تلجرام.' };
+  }
+
+  if (sentCount > 0) {
+    return { 
+      success: true, 
+      message: `تم إرسال الرسالة التجريبية بنجاح إلى ${sentCount} من المستلمين!`,
+      count: sentCount 
+    };
+  } else {
+    return { success: false, message: lastError || 'فشل إرسال الرسالة التجريبية.' };
   }
 }

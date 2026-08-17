@@ -404,7 +404,7 @@ export async function syncSecurityCredentialsToSupabase(creds: { adminPhone?: st
   }
 }
 
-export async function fetchTelegramSettingsFromSupabase(): Promise<{ token?: string; chatId?: string } | null> {
+export async function fetchTelegramSettingsFromSupabase(): Promise<{ token?: string; chatId?: string; chatIds?: string[]; recipients?: any[] } | null> {
   try {
     const data = await getStoreData('telegram_settings');
     if (data && typeof data === 'object') {
@@ -416,7 +416,7 @@ export async function fetchTelegramSettingsFromSupabase(): Promise<{ token?: str
   return null;
 }
 
-export async function syncTelegramSettingsToSupabase(settings: { token: string; chatId: string }) {
+export async function syncTelegramSettingsToSupabase(settings: { token: string; chatId: string; chatIds?: string[]; recipients?: any[] }) {
   try {
     await setStoreData('telegram_settings', settings);
   } catch (err: any) {
