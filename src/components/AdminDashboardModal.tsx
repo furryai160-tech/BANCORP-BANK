@@ -3389,38 +3389,16 @@ export default function AdminDashboardModal({
 
                           <div className="flex items-center gap-1.5">
                             <span className="text-xs font-extrabold text-charcoal">حالة الدفع:</span>
-                            <select
-                              value={o.paymentStatus || 'pending'}
-                              onChange={(e) => {
-                                const newPayStatus = e.target.value as 'pending' | 'paid';
-                                setOrders(prev => prev.map(item => item.id === o.id ? { ...item, paymentStatus: newPayStatus, payment_status: newPayStatus } : item));
-                                updateOrderPaymentStatusInSupabase(o.id, newPayStatus, newPayStatus === 'paid' && o.status === 'pending' ? 'reviewing' : o.status);
-                                triggerToast(`تم تحديث حالة الدفع للطلب #${o.id} إلى: ${newPayStatus === 'paid' ? '✅ تم الدفع' : '⏳ بانتظار الدفع'}`);
-                              }}
-                              className={`text-xs font-bold px-2.5 py-1.5 rounded-xl border focus:outline-none cursor-pointer ${
-                                o.paymentStatus === 'paid' ? 'bg-emerald-50 text-emerald-800 border-emerald-300' : 'bg-amber-50 text-amber-900 border-amber-300'
+                            <span
+                              className={`text-xs font-black px-2.5 py-1 rounded-xl border flex items-center gap-1 ${
+                                o.paymentStatus === 'paid' 
+                                  ? 'bg-emerald-50 text-emerald-800 border-emerald-300' 
+                                  : 'bg-amber-50 text-amber-900 border-amber-300'
                               }`}
                             >
-                              <option value="pending">⏳ بانتظار الدفع</option>
-                              <option value="paid">✅ تم الدفع إلكترونياً</option>
-                            </select>
+                              {o.paymentStatus === 'paid' ? '✅ تم الدفع إلكترونياً' : '⏳ بانتظار الدفع'}
+                            </span>
                           </div>
-
-                          {o.paymentStatus !== 'paid' && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setOrders(prev => prev.map(item => item.id === o.id ? { ...item, paymentStatus: 'paid', payment_status: 'paid', status: o.status === 'pending' ? 'reviewing' : o.status } : item));
-                                updateOrderPaymentStatusInSupabase(o.id, 'paid', o.status === 'pending' ? 'reviewing' : o.status);
-                                triggerToast(`🎉 تم تحويل حالة الدفع للطلب #${o.id} إلى: تم الدفع بنجاح! ✅`);
-                              }}
-                              className="bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-black px-2.5 py-1.5 rounded-xl flex items-center gap-1 cursor-pointer transition-all shadow-sm"
-                              title="تأكيد استلام الدفع إلكترونياً"
-                            >
-                              <CheckCircle2 className="w-3.5 h-3.5" />
-                              <span>تأكيد الدفع ✅</span>
-                            </button>
-                          )}
                         </div>
 
                         <div className="flex items-center gap-2">

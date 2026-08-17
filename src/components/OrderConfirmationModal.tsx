@@ -178,6 +178,7 @@ export default function OrderConfirmationModal({
     // Handle Fawaterk payment AFTER order is saved and receipt is shown
     if (method === 'fawaiterk') {
       try {
+        localStorage.setItem('morbido_last_online_order_id', newOrder.id);
         const paymentUrl = await generateFawaterkInvoice(newOrder, total);
         if (paymentUrl) {
           setFawaterkPaymentUrl(paymentUrl);

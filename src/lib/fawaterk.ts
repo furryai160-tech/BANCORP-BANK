@@ -48,7 +48,9 @@ export async function generateFawaterkInvoice(order: Order, totalAmount: number)
         customerPhone: validPhone,
         customerAddress: order.address,
         cartTotal: totalNum,
-        cartItems
+        cartItems,
+        orderId: order.id,
+        redirectionUrls: payload.redirectionUrls
       })
     });
 

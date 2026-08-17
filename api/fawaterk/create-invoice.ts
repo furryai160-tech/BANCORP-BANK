@@ -12,7 +12,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       return res.status(500).json({ error: 'Fawaterk API token is not configured.' });
     }
 
-    const { customerFirstName, customerLastName, customerPhone, customerAddress, cartTotal, cartItems } = req.body;
+    const { customerFirstName, customerLastName, customerPhone, customerAddress, cartTotal, cartItems, orderId, redirectionUrls } = req.body;
 
     // Clean phone number (ensure Egyptian mobile format: 01xxxxxxxxx)
     const cleanPhone = (customerPhone || '01000000000').replace(/\D/g, '');
@@ -41,6 +41,22 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       });
     }
 
+    let originHost = 'https://morbido.com';
+    try {
+      if (req.headers.referer) {
+        originHost = new URL(req.headers.referer).origin;
+      } else if (req.headers.origin) {
+        originHost = req.headers.origin;
+      }
+    } catch (e) {}
+
+    const orderIdStr = orderId || '';
+    const safeRedirectionUrls = redirectionUrls || {
+      successUrl: `${originHost}/?payment_success=true&order_id=${encodeURIComponent(orderIdStr)}`,
+      failUrl: `${originHost}/?payment_failed=true&order_id=${encodeURIComponent(orderIdStr)}`,
+      pendingUrl: `${originHost}/?payment_pending=true&order_id=${encodeURIComponent(orderIdStr)}`
+    };
+
     const payload = {
       cartTotal: totalNum,
       currency: 'EGP',
@@ -51,11 +67,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         phone: validPhone,
         address: customerAddress || 'القاهرة'
       },
-      redirectionUrls: {
-        successUrl: 'https://app.fawaterk.com',
-        failUrl: 'https://app.fawaterk.com',
-        pendingUrl: 'https://app.fawaterk.com'
-      },
+      redirectionUrls: safeRedirectionUrls,
       cartItems: items
     };
 

@@ -528,21 +528,45 @@ export default function App() {
     }
   }, []);
 
-  // Handle Payment Return Callbacks (e.g. ?payment_success=true&order_id=FBO-XXXXXX or ?paid=true)
+  // Handle Payment Return Callbacks (e.g. ?payment_success=true&order_id=FBO-XXXXXX or ?paid=true or fawaterk return)
   useEffect(() => {
     const searchParams = new URLSearchParams(window.location.search);
-    const isSuccess = searchParams.get('payment_success') === 'true' || searchParams.get('paid') === 'true' || searchParams.get('status') === 'paid';
-    const isFailed = searchParams.get('payment_failed') === 'true' || searchParams.get('status') === 'failed';
-    const orderId = searchParams.get('order_id') || searchParams.get('invoice_id');
+    const statusParam = (searchParams.get('status') || '').toLowerCase();
+    const payStatusParam = (searchParams.get('payment_status') || '').toLowerCase();
+    const isSuccess = 
+      searchParams.get('payment_success') === 'true' || 
+      searchParams.get('paid') === 'true' || 
+      searchParams.get('success') === 'true' || 
+      statusParam === 'paid' || 
+      statusParam === 'success' || 
+      payStatusParam === 'paid' || 
+      payStatusParam === 'success';
 
-    if (isSuccess && orderId) {
-      updateOrderPaymentStatusInSupabase(orderId, 'paid', 'reviewing');
-      triggerToast(`🎉 تم تأكيد واستلام الدفع الإلكتروني بنجاح للطلب #${orderId}! جاري تجهيز الطلب.`);
+    const isFailed = 
+      searchParams.get('payment_failed') === 'true' || 
+      statusParam === 'failed' || 
+      statusParam === 'fail' || 
+      payStatusParam === 'failed' || 
+      payStatusParam === 'fail';
+
+    const rawOrderId = 
+      searchParams.get('order_id') || 
+      searchParams.get('orderId') || 
+      searchParams.get('order') || 
+      searchParams.get('invoice_id') || 
+      searchParams.get('id');
+
+    const targetOrderId = rawOrderId || localStorage.getItem('morbido_last_online_order_id');
+
+    if (isSuccess && targetOrderId) {
+      updateOrderPaymentStatusInSupabase(targetOrderId, 'paid', 'reviewing');
+      triggerToast(`🎉 تم تأكيد واستلام الدفع الإلكتروني بنجاح (تم الدفع) للطلب #${targetOrderId}! جاري تجهيز الطلب.`);
+      localStorage.removeItem('morbido_last_online_order_id');
       try {
         window.history.replaceState({}, document.title, window.location.pathname);
       } catch (e) {}
-    } else if (isFailed && orderId) {
-      triggerToast(`⚠️ تعذر إتمام عملية الدفع الإلكتروني للطلب #${orderId}. يمكنك المحاولة مرة أخرى أو اختيار الدفع عند الاستلام.`);
+    } else if (isFailed && targetOrderId) {
+      triggerToast(`⚠️ تعذر إتمام عملية الدفع الإلكتروني للطلب #${targetOrderId}. يمكنك المحاولة مرة أخرى أو اختيار الدفع عند الاستلام.`);
       try {
         window.history.replaceState({}, document.title, window.location.pathname);
       } catch (e) {}
