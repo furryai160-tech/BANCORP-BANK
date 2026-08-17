@@ -729,6 +729,7 @@ export async function updateOrderStatusInSupabase(orderId: string, status: strin
 
 export async function updateOrderPaymentStatusInSupabase(orderId: string, paymentStatus: 'pending' | 'paid', orderStatus?: string) {
   try {
+    const resolvedOrderStatus = orderStatus || (paymentStatus === 'paid' ? 'reviewing' : undefined);
     const localOrders = JSON.parse(localStorage.getItem('morbido_orders') || '[]');
     const updatedLocal = localOrders.map((item: any) => {
       if (item.id === orderId) {
@@ -736,7 +737,7 @@ export async function updateOrderPaymentStatusInSupabase(orderId: string, paymen
           ...item,
           paymentStatus,
           payment_status: paymentStatus,
-          ...(orderStatus ? { status: orderStatus } : {})
+          ...(resolvedOrderStatus ? { status: resolvedOrderStatus } : {})
         };
       }
       return item;
@@ -744,8 +745,8 @@ export async function updateOrderPaymentStatusInSupabase(orderId: string, paymen
     localStorage.setItem('morbido_orders', JSON.stringify(updatedLocal));
 
     const updatePayload: any = { payment_status: paymentStatus };
-    if (orderStatus) {
-      updatePayload.status = orderStatus;
+    if (resolvedOrderStatus) {
+      updatePayload.status = resolvedOrderStatus;
     }
 
     const { error } = await supabase.from('orders').update(updatePayload).eq('id', orderId);

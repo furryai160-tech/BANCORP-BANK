@@ -143,7 +143,7 @@ export default function OrderConfirmationModal({
       address: formData.address,
       items: [...cartItems],
       total: total,
-      status: 'pending',
+      status: isPaid ? 'reviewing' : 'pending',
       createdAt: new Date().toLocaleDateString('ar-EG'),
     };
 
