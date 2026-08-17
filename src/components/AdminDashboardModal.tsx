@@ -8,7 +8,7 @@ import {
 } from 'lucide-react';
 import { Product, Order, Coupon, WarrantyRequest, ShippingConfig, StaffPermissions } from '../types';
 import { CATEGORIES, GOVERNORATES, DEFAULT_SHIPPING_CONFIG } from '../data';
-import { getOrdersFromDatabase, getWarrantiesFromDatabase, subscribeToOrders, subscribeToWarranties, updateOrderStatusInSupabase, syncSitePhrasesToSupabase, syncUsersToSupabase, subscribeToUsers, saveUserProfileToSupabase, syncSecurityCredentialsToSupabase, fetchSecurityCredentialsFromSupabase, getCurrentUserSync, deleteWarrantyFromDatabase, saveWarrantyToDatabase, normalizeWarranty, syncTelegramSettingsToSupabase, fetchTelegramSettingsFromSupabase } from '../lib/supabase';
+import { getOrdersFromDatabase, getWarrantiesFromDatabase, subscribeToOrders, subscribeToWarranties, updateOrderStatusInSupabase, syncSitePhrasesToSupabase, syncUsersToSupabase, subscribeToUsers, saveUserProfileToSupabase, syncSecurityCredentialsToSupabase, fetchSecurityCredentialsFromSupabase, getCurrentUserSync, deleteWarrantyFromDatabase, saveWarrantyToDatabase, normalizeWarranty, syncTelegramSettingsToSupabase, fetchTelegramSettingsFromSupabase, syncWarrantiesFromOrders } from '../lib/supabase';
 import { sendTelegramTestMessage } from '../lib/telegram';
 import * as XLSX from 'xlsx';
 import QRCode from 'qrcode';
@@ -741,6 +741,26 @@ export default function AdminDashboardModal({
       console.error(e);
     } finally {
       setIsRefreshingWarranties(false);
+    }
+  };
+
+  const [isSyncingFromOrders, setIsSyncingFromOrders] = useState(false);
+
+  const handleSyncWarrantiesFromOrders = async () => {
+    setIsSyncingFromOrders(true);
+    try {
+      const added = await syncWarrantiesFromOrders(orders);
+      const list = await getWarrantiesFromDatabase();
+      setWarranties(list);
+      if (added > 0) {
+        triggerToast(`🎉 تم بنجاح استيراد وتوليد (${added}) شهادة ضمان من سجل الطلبات!`);
+      } else {
+        triggerToast('سجل الضمان متطابق بالفعل مع كافة الطلبات المسجلة.');
+      }
+    } catch (e) {
+      console.error(e);
+    } finally {
+      setIsSyncingFromOrders(false);
     }
   };
 
@@ -3414,6 +3434,17 @@ export default function AdminDashboardModal({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleSyncWarrantiesFromOrders}
+                      disabled={isSyncingFromOrders}
+                      className="bg-amber-600/90 hover:bg-amber-600 text-white px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer shadow-sm border border-amber-400/30"
+                      title="استيراد وتوليد شهادات الضمان لكافة الطلبات السابقة"
+                    >
+                      <Sparkles className={`w-4 h-4 text-amber-200 ${isSyncingFromOrders ? 'animate-spin' : ''}`} />
+                      <span>{isSyncingFromOrders ? 'جاري الاستيراد...' : 'استيراد الضمانات من الطلبات'}</span>
+                    </button>
+
                     <button
                       type="button"
                       onClick={handleRefreshWarranties}

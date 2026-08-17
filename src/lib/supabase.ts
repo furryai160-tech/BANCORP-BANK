@@ -883,37 +883,92 @@ export async function getWarrantiesFromDatabase(): Promise<WarrantyRequest[]> {
     console.warn("Supabase fetch warranties table info:", err.message);
   }
 
-  // 2. Try fetching from store_data('warranties') cloud backup
-  try {
-    const storeData = await getStoreData('warranties');
-    if (storeData && Array.isArray(storeData.items)) {
-      storeData.items.forEach((item: any) => {
-        const norm = normalizeWarranty(item);
-        if (norm.id && !warrantiesMap.has(norm.id)) {
-          warrantiesMap.set(norm.id, norm);
-        }
-      });
+  // 2. Try fetching from multiple store_data cloud backup keys
+  const storeKeys = ['warranties', 'warranty_requests', 'warranty'];
+  for (const sk of storeKeys) {
+    try {
+      const storeData = await getStoreData(sk);
+      if (storeData && Array.isArray(storeData.items)) {
+        storeData.items.forEach((item: any) => {
+          const norm = normalizeWarranty(item);
+          if (norm.id && !warrantiesMap.has(norm.id)) {
+            warrantiesMap.set(norm.id, norm);
+          }
+        });
+      } else if (Array.isArray(storeData)) {
+        storeData.forEach((item: any) => {
+          const norm = normalizeWarranty(item);
+          if (norm.id && !warrantiesMap.has(norm.id)) {
+            warrantiesMap.set(norm.id, norm);
+          }
+        });
+      }
+    } catch (err: any) {
+      // ignore
     }
-  } catch (err: any) {
-    console.warn("Supabase fetch store_data warranties info:", err.message);
   }
 
-  // 3. Fallback / Merge with localStorage
-  try {
-    const local = JSON.parse(localStorage.getItem('morbido_warranties') || '[]');
-    if (Array.isArray(local)) {
-      local.forEach((item: any) => {
-        const norm = normalizeWarranty(item);
-        if (norm.id && !warrantiesMap.has(norm.id)) {
-          warrantiesMap.set(norm.id, norm);
-        }
-      });
+  // 3. Fallback / Merge with multiple localStorage keys
+  const storageKeys = ['morbido_warranties', 'warranties', 'morbido_warranty', 'warranty_requests', 'morbido_warranty_requests'];
+  for (const k of storageKeys) {
+    try {
+      const raw = localStorage.getItem(k);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        const list = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.items) ? parsed.items : []);
+        list.forEach((item: any) => {
+          const norm = normalizeWarranty(item);
+          if (norm.id && !warrantiesMap.has(norm.id)) {
+            warrantiesMap.set(norm.id, norm);
+          }
+        });
+      }
+    } catch (e) {
+      // ignore
     }
-  } catch (e) {
-    // ignore
   }
 
   return Array.from(warrantiesMap.values());
+}
+
+export async function syncWarrantiesFromOrders(orders: any[]): Promise<number> {
+  const existingWarranties = await getWarrantiesFromDatabase();
+  const existingInvoiceSet = new Set(existingWarranties.map(w => String(w.invoiceNumber).replace(/^INV-/, '')));
+  let addedCount = 0;
+
+  for (const order of orders) {
+    const rawInv = String(order.id).replace(/^INV-/, '');
+    if (existingInvoiceSet.has(rawInv)) continue;
+
+    const items = order.items || [];
+    if (items.length === 0) continue;
+
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      const prodName = item.product?.name || item.name || 'مرتبة طبية موربيدو';
+      const sizeStr = item.selectedSize ? ` - مقاس ${item.selectedSize}` : '';
+      const serialStr = item.product?.serialNumber || `MRB-${order.id}-${i + 1}`;
+      
+      const newW: WarrantyRequest = {
+        id: 'FBW-' + Math.floor(100000 + Math.random() * 900000),
+        customerName: order.customerName || order.customer_name || 'عميل موربيدو',
+        phone: order.phone || '',
+        productType: 'مرتبة طبية',
+        productName: `${prodName}${sizeStr}`,
+        serialNumber: serialStr,
+        invoiceNumber: `INV-${order.id}`,
+        purchaseDate: order.createdAt || (order.created_at ? new Date(order.created_at).toLocaleDateString('ar-EG') : new Date().toLocaleDateString('ar-EG')),
+        notes: `تم التوليد تلقائياً من الطلب #${order.id}`,
+        status: 'approved',
+        createdAt: order.createdAt || new Date().toLocaleDateString('ar-EG'),
+      };
+
+      await saveWarrantyToDatabase(newW);
+      addedCount++;
+    }
+  }
+
+  return addedCount;
 }
 
 export async function deleteWarrantyFromDatabase(warrantyId: string): Promise<void> {

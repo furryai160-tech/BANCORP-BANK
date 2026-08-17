@@ -265,16 +265,18 @@ export default function UserProfileModal({
     setLoadingWarranties(true);
     try {
       const allWarranties = await getWarrantiesFromDatabase();
-      const userPhone = currentUser.phone?.trim();
-      const userEmail = currentUser.email?.trim();
+      const userPhone = (currentUser.phone || '').replace(/\D/g, '');
+      const userName = (currentUser.name || '').trim().toLowerCase();
 
       const userWarranties = allWarranties.filter(w => {
-        const wPhone = w.phone?.trim();
-        const wName = w.customerName?.trim();
+        const wPhone = (w.phone || (w as any).phone || '').replace(/\D/g, '');
+        const wName = (w.customerName || (w as any).customer_name || '').trim().toLowerCase();
 
-        // Match by phone number, email or name
-        return (userPhone && wPhone === userPhone) ||
-               (wName && wName === currentUser.name);
+        // Match by phone number (last 9 digits) or name inclusion
+        const phoneMatch = userPhone.length >= 8 && wPhone.length >= 8 && (wPhone.endsWith(userPhone.slice(-8)) || userPhone.endsWith(wPhone.slice(-8)));
+        const nameMatch = Boolean(userName && wName && (wName.includes(userName) || userName.includes(wName)));
+
+        return phoneMatch || nameMatch;
       });
 
       setWarranties(userWarranties);
