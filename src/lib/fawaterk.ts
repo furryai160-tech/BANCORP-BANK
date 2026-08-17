@@ -30,9 +30,9 @@ export async function generateFawaterkInvoice(order: Order, totalAmount: number)
       address: order.address || "القاهرة"
     },
     redirectionUrls: {
-      successUrl: window.location.origin,
-      failUrl: window.location.origin,
-      pendingUrl: window.location.origin
+      successUrl: `${window.location.origin}/?payment_success=true&order_id=${encodeURIComponent(order.id)}`,
+      failUrl: `${window.location.origin}/?payment_failed=true&order_id=${encodeURIComponent(order.id)}`,
+      pendingUrl: `${window.location.origin}/?payment_pending=true&order_id=${encodeURIComponent(order.id)}`
     },
     cartItems
   };

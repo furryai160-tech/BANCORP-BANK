@@ -692,19 +692,79 @@ export async function getOrdersFromDatabase(): Promise<any[]> {
   return local.reverse();
 }
 
-export async function updateOrderStatusInSupabase(orderId: string, status: string) {
+export async function updateOrderStatusInSupabase(orderId: string, status: string, paymentStatus?: string) {
   try {
     const localOrders = JSON.parse(localStorage.getItem('morbido_orders') || '[]');
-    const updatedLocal = localOrders.map((item: any) => item.id === orderId ? { ...item, status } : item);
+    const updatedLocal = localOrders.map((item: any) => {
+      if (item.id === orderId) {
+        return {
+          ...item,
+          status,
+          ...(paymentStatus ? { paymentStatus, payment_status: paymentStatus } : {})
+        };
+      }
+      return item;
+    });
     localStorage.setItem('morbido_orders', JSON.stringify(updatedLocal));
 
-    const { error } = await supabase.from('orders').update({ status }).eq('id', orderId);
+    const updatePayload: any = { status };
+    if (paymentStatus) {
+      updatePayload.payment_status = paymentStatus;
+    }
+
+    const { error } = await supabase.from('orders').update(updatePayload).eq('id', orderId);
 
     if (error) {
       console.warn('Supabase order status update failed, local cache preserved:', error.message);
     }
+
+    // Broadcast update across windows
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('morbido-orders-updated', { detail: { orderId, status, paymentStatus } }));
+    }
   } catch (err) {
     console.error("Error updating order status in Supabase:", err);
+  }
+}
+
+export async function updateOrderPaymentStatusInSupabase(orderId: string, paymentStatus: 'pending' | 'paid', orderStatus?: string) {
+  try {
+    const localOrders = JSON.parse(localStorage.getItem('morbido_orders') || '[]');
+    const updatedLocal = localOrders.map((item: any) => {
+      if (item.id === orderId) {
+        return {
+          ...item,
+          paymentStatus,
+          payment_status: paymentStatus,
+          ...(orderStatus ? { status: orderStatus } : {})
+        };
+      }
+      return item;
+    });
+    localStorage.setItem('morbido_orders', JSON.stringify(updatedLocal));
+
+    const updatePayload: any = { payment_status: paymentStatus };
+    if (orderStatus) {
+      updatePayload.status = orderStatus;
+    }
+
+    const { error } = await supabase.from('orders').update(updatePayload).eq('id', orderId);
+
+    if (error) {
+      console.warn('Supabase order payment status update failed, local cache preserved:', error.message);
+    }
+
+    // Dispatch broadcast event
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('morbido-orders-updated', { detail: { orderId, paymentStatus, orderStatus } }));
+      try {
+        const bc = new BroadcastChannel('morbido_orders_sync');
+        bc.postMessage({ type: 'ORDER_PAYMENT_UPDATED', orderId, paymentStatus, orderStatus });
+        bc.close();
+      } catch (e) {}
+    }
+  } catch (err) {
+    console.error("Error updating payment status in Supabase:", err);
   }
 }
 

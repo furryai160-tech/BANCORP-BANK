@@ -27,7 +27,7 @@ import PWAInstallPrompt from './components/PWAInstallPrompt';
 
 import { Product, CartItem, Order, Coupon, ShippingConfig } from './types';
 import { INITIAL_PRODUCTS, CATEGORIES, DEFAULT_SHIPPING_CONFIG } from './data';
-import { getCurrentUserSync, signOutUser, AppUser } from './lib/supabase';
+import { getCurrentUserSync, signOutUser, AppUser, updateOrderPaymentStatusInSupabase } from './lib/supabase';
 import { getProductsWithCache, saveProductsToCache, forceResetCache, CacheMetadata } from './lib/cache';
 import { 
   subscribeToProducts, 
@@ -525,6 +525,24 @@ export default function App() {
           console.error('Error replacing browser state for warranty:', e);
         }
       }
+  // Handle Payment Return Callbacks (e.g. ?payment_success=true&order_id=FBO-XXXXXX or ?paid=true)
+  useEffect(() => {
+    const searchParams = new URLSearchParams(window.location.search);
+    const isSuccess = searchParams.get('payment_success') === 'true' || searchParams.get('paid') === 'true' || searchParams.get('status') === 'paid';
+    const isFailed = searchParams.get('payment_failed') === 'true' || searchParams.get('status') === 'failed';
+    const orderId = searchParams.get('order_id') || searchParams.get('invoice_id');
+
+    if (isSuccess && orderId) {
+      updateOrderPaymentStatusInSupabase(orderId, 'paid', 'reviewing');
+      triggerToast(`🎉 تم تأكيد واستلام الدفع الإلكتروني بنجاح للطلب #${orderId}! جاري تجهيز الطلب.`);
+      try {
+        window.history.replaceState({}, document.title, window.location.pathname);
+      } catch (e) {}
+    } else if (isFailed && orderId) {
+      triggerToast(`⚠️ تعذر إتمام عملية الدفع الإلكتروني للطلب #${orderId}. يمكنك المحاولة مرة أخرى أو اختيار الدفع عند الاستلام.`);
+      try {
+        window.history.replaceState({}, document.title, window.location.pathname);
+      } catch (e) {}
     }
   }, []);
 

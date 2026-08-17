@@ -8,7 +8,7 @@ import {
 } from 'lucide-react';
 import { Product, Order, Coupon, WarrantyRequest, ShippingConfig, StaffPermissions } from '../types';
 import { CATEGORIES, GOVERNORATES, DEFAULT_SHIPPING_CONFIG } from '../data';
-import { getOrdersFromDatabase, getWarrantiesFromDatabase, subscribeToOrders, subscribeToWarranties, updateOrderStatusInSupabase, syncSitePhrasesToSupabase, syncUsersToSupabase, subscribeToUsers, saveUserProfileToSupabase, syncSecurityCredentialsToSupabase, fetchSecurityCredentialsFromSupabase, getCurrentUserSync, deleteWarrantyFromDatabase, saveWarrantyToDatabase, normalizeWarranty, syncTelegramSettingsToSupabase, fetchTelegramSettingsFromSupabase, syncWarrantiesFromOrders } from '../lib/supabase';
+import { getOrdersFromDatabase, getWarrantiesFromDatabase, subscribeToOrders, subscribeToWarranties, updateOrderStatusInSupabase, updateOrderPaymentStatusInSupabase, syncSitePhrasesToSupabase, syncUsersToSupabase, subscribeToUsers, saveUserProfileToSupabase, syncSecurityCredentialsToSupabase, fetchSecurityCredentialsFromSupabase, getCurrentUserSync, deleteWarrantyFromDatabase, saveWarrantyToDatabase, normalizeWarranty, syncTelegramSettingsToSupabase, fetchTelegramSettingsFromSupabase, syncWarrantiesFromOrders } from '../lib/supabase';
 import { sendTelegramTestMessage } from '../lib/telegram';
 import * as XLSX from 'xlsx';
 import QRCode from 'qrcode';
@@ -3355,38 +3355,72 @@ export default function AdminDashboardModal({
 
                       {/* Order Status Control Footer */}
                       <div className="pt-2 border-t border-gray-100 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs font-extrabold text-charcoal">حالة الطلب:</span>
-                          <select
-                            value={o.status || 'pending'}
-                            onChange={(e) => {
-                              const newStatus = e.target.value;
-                              setOrders(prev => prev.map(item => item.id === o.id ? { ...item, status: newStatus } : item));
-                              updateOrderStatusInSupabase(o.id, newStatus);
-                              const localOrders = JSON.parse(localStorage.getItem('morbido_orders') || '[]');
-                              const updatedLocal = localOrders.map((item: any) => item.id === o.id ? { ...item, status: newStatus } : item);
-                              localStorage.setItem('morbido_orders', JSON.stringify(updatedLocal));
-                              triggerToast(`تم تحديث حالة الطلب #${o.id} إلى: ${
-                                newStatus === 'pending' ? 'تم إرسال الطلب' :
-                                newStatus === 'reviewing' ? 'قيد المراجعة' :
-                                newStatus === 'delivering' ? 'قيد التوصيل' :
-                                newStatus === 'delivered' ? 'تم التسليم' : 'إلغاء الطلب'
-                              }`);
-                            }}
-                            className={`text-xs font-bold px-3 py-1.5 rounded-xl border focus:outline-none cursor-pointer ${
-                              (o.status || 'pending') === 'delivered' ? 'bg-emerald-50 text-emerald-800 border-emerald-300' :
-                              (o.status || 'pending') === 'delivering' ? 'bg-sky-50 text-sky-800 border-sky-300' :
-                              (o.status || 'pending') === 'reviewing' ? 'bg-amber-50 text-amber-900 border-amber-300' :
-                              (o.status || 'pending') === 'cancelled' ? 'bg-red-50 text-red-800 border-red-300' :
-                              'bg-purple-50 text-purple-900 border-purple-200'
-                            }`}
-                          >
-                            <option value="pending">⏳ تم التسليم / المعالجة (جديد)</option>
-                            <option value="reviewing">🔍 قيد المراجعة والتأكيد</option>
-                            <option value="delivering">🚚 قيد التوصيل والشحن</option>
-                            <option value="delivered">✅ تم التسليم بنجاح</option>
-                            <option value="cancelled">❌ إلغاء الطلب</option>
-                          </select>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-xs font-extrabold text-charcoal">حالة الطلب:</span>
+                            <select
+                              value={o.status || 'pending'}
+                              onChange={(e) => {
+                                const newStatus = e.target.value;
+                                setOrders(prev => prev.map(item => item.id === o.id ? { ...item, status: newStatus } : item));
+                                updateOrderStatusInSupabase(o.id, newStatus, o.paymentStatus);
+                                triggerToast(`تم تحديث حالة الطلب #${o.id} إلى: ${
+                                  newStatus === 'pending' ? 'تم إرسال الطلب' :
+                                  newStatus === 'reviewing' ? 'قيد المراجعة والتجهيز' :
+                                  newStatus === 'delivering' ? 'قيد التوصيل' :
+                                  newStatus === 'delivered' ? 'تم التسليم' : 'إلغاء الطلب'
+                                }`);
+                              }}
+                              className={`text-xs font-bold px-2.5 py-1.5 rounded-xl border focus:outline-none cursor-pointer ${
+                                (o.status || 'pending') === 'delivered' ? 'bg-emerald-50 text-emerald-800 border-emerald-300' :
+                                (o.status || 'pending') === 'delivering' ? 'bg-sky-50 text-sky-800 border-sky-300' :
+                                (o.status || 'pending') === 'reviewing' ? 'bg-amber-50 text-amber-900 border-amber-300' :
+                                (o.status || 'pending') === 'cancelled' ? 'bg-red-50 text-red-800 border-red-300' :
+                                'bg-purple-50 text-purple-900 border-purple-200'
+                              }`}
+                            >
+                              <option value="pending">⏳ تم الاستلام (جديد)</option>
+                              <option value="reviewing">🔍 قيد المراجعة والتجهيز</option>
+                              <option value="delivering">🚚 قيد التوصيل والشحن</option>
+                              <option value="delivered">✅ تم التسليم بنجاح</option>
+                              <option value="cancelled">❌ إلغاء الطلب</option>
+                            </select>
+                          </div>
+
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-xs font-extrabold text-charcoal">حالة الدفع:</span>
+                            <select
+                              value={o.paymentStatus || 'pending'}
+                              onChange={(e) => {
+                                const newPayStatus = e.target.value as 'pending' | 'paid';
+                                setOrders(prev => prev.map(item => item.id === o.id ? { ...item, paymentStatus: newPayStatus, payment_status: newPayStatus } : item));
+                                updateOrderPaymentStatusInSupabase(o.id, newPayStatus, newPayStatus === 'paid' && o.status === 'pending' ? 'reviewing' : o.status);
+                                triggerToast(`تم تحديث حالة الدفع للطلب #${o.id} إلى: ${newPayStatus === 'paid' ? '✅ تم الدفع' : '⏳ بانتظار الدفع'}`);
+                              }}
+                              className={`text-xs font-bold px-2.5 py-1.5 rounded-xl border focus:outline-none cursor-pointer ${
+                                o.paymentStatus === 'paid' ? 'bg-emerald-50 text-emerald-800 border-emerald-300' : 'bg-amber-50 text-amber-900 border-amber-300'
+                              }`}
+                            >
+                              <option value="pending">⏳ بانتظار الدفع</option>
+                              <option value="paid">✅ تم الدفع إلكترونياً</option>
+                            </select>
+                          </div>
+
+                          {o.paymentStatus !== 'paid' && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOrders(prev => prev.map(item => item.id === o.id ? { ...item, paymentStatus: 'paid', payment_status: 'paid', status: o.status === 'pending' ? 'reviewing' : o.status } : item));
+                                updateOrderPaymentStatusInSupabase(o.id, 'paid', o.status === 'pending' ? 'reviewing' : o.status);
+                                triggerToast(`🎉 تم تحويل حالة الدفع للطلب #${o.id} إلى: تم الدفع بنجاح! ✅`);
+                              }}
+                              className="bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-black px-2.5 py-1.5 rounded-xl flex items-center gap-1 cursor-pointer transition-all shadow-sm"
+                              title="تأكيد استلام الدفع إلكترونياً"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              <span>تأكيد الدفع ✅</span>
+                            </button>
+                          )}
                         </div>
 
                         <div className="flex items-center gap-2">
