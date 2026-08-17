@@ -114,32 +114,33 @@ export default function WarrantyModal({ onClose, prefilledInfo, currentUser }: W
     fileInputRef.current?.click();
   };
 
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formData.customerName || !formData.phone || !formData.invoiceNumber || !formData.purchaseDate || !formData.productName || !formData.serialNumber) {
       setError('يرجى ملء جميع الحقول الإلزامية المميزة بنجمة (*)');
       return;
     }
-    if (!invoiceFile && !prefilledInfo) {
-      setError('يرجى إرفاق صورة الفاتورة لضمان تفعيل صحيح للمنتج.');
-      return;
-    }
+
+    setIsSubmitting(true);
+    setError('');
 
     // Generate a random high-quality Warranty activation code
     const code = 'FBW-' + Math.floor(100000 + Math.random() * 900000);
     
     const newWarranty: WarrantyRequest = {
       id: code,
-      customerName: formData.customerName,
-      phone: formData.phone,
-      productType: formData.productType,
-      productName: formData.productName,
-      serialNumber: formData.serialNumber,
-      invoiceNumber: formData.invoiceNumber,
+      customerName: formData.customerName.trim(),
+      phone: formData.phone.trim(),
+      productType: formData.productType.trim(),
+      productName: formData.productName.trim(),
+      serialNumber: formData.serialNumber.trim(),
+      invoiceNumber: formData.invoiceNumber.trim(),
       purchaseDate: formData.purchaseDate,
-      notes: formData.notes,
+      notes: formData.notes?.trim() || '',
       status: 'approved',
-      createdAt: new Date().toISOString()
+      createdAt: new Date().toLocaleDateString('ar-EG'),
     };
 
     try {
@@ -162,6 +163,8 @@ export default function WarrantyModal({ onClose, prefilledInfo, currentUser }: W
       setError('');
     } catch (err: any) {
       setError(err.message || 'حدث خطأ أثناء حفظ بيانات الضمان. يرجى المحاولة مرة أخرى.');
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
