@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Search, Heart, User, ShoppingCart, Menu, X, Bed, Home, HelpCircle, MapPin, ShieldCheck, Phone, MessageSquare, LogOut, Shield, LayoutGrid, Award } from 'lucide-react';
+import { Search, Heart, User, ShoppingCart, Menu, X, Bed, Home, HelpCircle, MapPin, ShieldCheck, Phone, MessageSquare, LogOut, Shield, LayoutGrid, Award, Truck } from 'lucide-react';
 import { CATEGORIES } from '../data';
 import MorbidoLogo from './MorbidoLogo';
 
@@ -13,6 +13,7 @@ interface HeaderProps {
   openCart: () => void;
   openFavorites: () => void;
   openWarranty: () => void;
+  openTracking?: () => void;
   openBranches: () => void;
   currentUser: any;
   onLogout: () => void;
@@ -34,6 +35,7 @@ export default function Header({
   openCart,
   openFavorites,
   openWarranty,
+  openTracking,
   openBranches,
   currentUser,
   onLogout,
@@ -149,6 +151,14 @@ export default function Header({
             }`}
           >
             مفروشات
+          </button>
+          <button
+            onClick={openTracking}
+            className="text-sm text-secondary hover:text-primary py-1 transition-colors flex items-center gap-1 cursor-pointer font-bold bg-slate-50 hover:bg-slate-100 px-2.5 py-1 rounded-xl border border-gray-200/60"
+            title="تتبع خط سير طلبك فورا"
+          >
+            <Truck className="w-4 h-4 text-[#004D95]" />
+            <span>تتبع طلبك</span>
           </button>
           <button
             onClick={openWarranty}
@@ -379,6 +389,13 @@ export default function Header({
           </div>
           
           <div className="border-t border-border-light pt-4 space-y-3">
+            <button
+              onClick={() => { setMobileMenuOpen(false); openTracking?.(); }}
+              className="w-full text-right py-2 text-sm text-[#004D95] font-extrabold hover:text-primary flex items-center gap-2"
+            >
+              <Truck className="w-5 h-5 text-[#004D95]" />
+              تتبع حالة طلبك وشحنتك
+            </button>
             <button
               onClick={() => { setMobileMenuOpen(false); openWarranty(); }}
               className="w-full text-right py-2 text-sm text-secondary hover:text-primary flex items-center gap-2"

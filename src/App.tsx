@@ -24,6 +24,7 @@ import DeveloperModal from './components/DeveloperModal';
 import FavoritesDrawer from './components/FavoritesDrawer';
 import ISOBanner from './components/ISOBanner';
 import PWAInstallPrompt from './components/PWAInstallPrompt';
+import OrderTrackingModal from './components/OrderTrackingModal';
 
 import { Product, CartItem, Order, Coupon, ShippingConfig } from './types';
 import { INITIAL_PRODUCTS, CATEGORIES, DEFAULT_SHIPPING_CONFIG } from './data';
@@ -158,6 +159,8 @@ export default function App() {
   } | null>(null);
   const [isCheckoutOpen, setIsCheckoutOpen] = useState<boolean>(false);
   const [isBranchesOpen, setIsBranchesOpen] = useState<boolean>(false);
+  const [isTrackingOpen, setIsTrackingOpen] = useState<boolean>(false);
+  const [trackingSearchQuery, setTrackingSearchQuery] = useState<string>('');
   const [isInfoModalOpen, setIsInfoModalOpen] = useState<boolean>(false);
   const [infoModalTab, setInfoModalTab] = useState<InfoTabType>('privacy');
   const [isDeveloperModalOpen, setIsDeveloperModalOpen] = useState<boolean>(false);
@@ -573,6 +576,19 @@ export default function App() {
     }
   }, []);
 
+  // Handle Order Tracking deep links (e.g. ?track_order=FBO-XXXXXX or ?track=01012345678)
+  useEffect(() => {
+    const searchParams = new URLSearchParams(window.location.search);
+    const trackParam = searchParams.get('track_order') || searchParams.get('track') || searchParams.get('tracking');
+    if (trackParam) {
+      setTrackingSearchQuery(decodeURIComponent(trackParam));
+      setIsTrackingOpen(true);
+      try {
+        window.history.replaceState({}, document.title, window.location.pathname);
+      } catch (e) {}
+    }
+  }, []);
+
   // Dismiss cart reminder if cart or checkout is opened
   useEffect(() => {
     if (isCartOpen || isCheckoutOpen) {
@@ -882,6 +898,7 @@ export default function App() {
         openFavorites={() => setIsFavoritesOpen(true)}
         favoritesCount={favorites.length}
         openWarranty={() => setIsWarrantyOpen(true)}
+        openTracking={() => setIsTrackingOpen(true)}
         openBranches={() => setIsBranchesOpen(true)}
         currentUser={currentUser}
         onLogout={handleLogout}
@@ -1240,6 +1257,7 @@ export default function App() {
       <Footer 
         onCategoryChange={(cat) => { setSelectedCategory(cat); setCurrentPage(1); }}
         onOpenWarranty={() => setIsWarrantyOpen(true)}
+        onOpenTracking={() => setIsTrackingOpen(true)}
         onOpenInfoTab={(tab) => {
           setInfoModalTab(tab);
           setIsInfoModalOpen(true);
@@ -1313,6 +1331,17 @@ export default function App() {
           shippingConfig={shippingConfig}
         />
       )}
+
+      {/* 4.5 Order Tracking Modal (تتبع حالة الطلب للعميل المسجل وغير المسجل) */}
+      <OrderTrackingModal 
+        isOpen={isTrackingOpen}
+        onClose={() => {
+          setIsTrackingOpen(false);
+          setTrackingSearchQuery('');
+        }}
+        initialQuery={trackingSearchQuery}
+        onOpenWarranty={() => setIsWarrantyOpen(true)}
+      />
 
       {/* 5. Our Store Branches Modal (فروعنا) */}
       {isBranchesOpen && (

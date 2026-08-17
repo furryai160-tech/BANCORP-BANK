@@ -1,14 +1,15 @@
-import { Facebook, MapPin, PhoneCall, ShieldCheck, Mail } from 'lucide-react';
+import { Facebook, MapPin, PhoneCall, ShieldCheck, Mail, Truck } from 'lucide-react';
 import MorbidoLogo from './MorbidoLogo';
 import { InfoTabType } from './InfoPagesModal';
 
 interface FooterProps {
   onCategoryChange: (category: string) => void;
   onOpenWarranty: () => void;
+  onOpenTracking?: () => void;
   onOpenInfoTab?: (tab: InfoTabType) => void;
 }
 
-export default function Footer({ onCategoryChange, onOpenWarranty, onOpenInfoTab }: FooterProps) {
+export default function Footer({ onCategoryChange, onOpenWarranty, onOpenTracking, onOpenInfoTab }: FooterProps) {
   const currentYear = new Date().getFullYear();
 
   const handleCategoryClick = (catId: string) => {
@@ -93,6 +94,15 @@ export default function Footer({ onCategoryChange, onOpenWarranty, onOpenInfoTab
           <div className="space-y-4">
             <h3 className="font-bold text-lg border-r-4 border-[#004D95] pr-3 text-white">روابط هامة للمساعدة</h3>
             <ul className="space-y-2 text-sm text-gray-400 font-light">
+              <li>
+                <button 
+                  onClick={onOpenTracking}
+                  className="hover:text-primary-light text-white font-bold transition-colors cursor-pointer text-right w-full flex items-center justify-end gap-1.5"
+                >
+                  <span>تتبع حالة شحنتك وطلبك</span>
+                  <Truck className="w-4 h-4 text-[#49B2A4]" />
+                </button>
+              </li>
               <li>
                 <button 
                   onClick={onOpenWarranty}
