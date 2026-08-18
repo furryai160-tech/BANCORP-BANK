@@ -2,7 +2,7 @@ import React, { useState, useEffect, Fragment } from 'react';
 import {
   Heart, Star, ShoppingCart, ShieldCheck, MapPin,
   ChevronRight, ChevronLeft, TrendingUp, Bed, Grid, Gift, Check, Phone, Info, Clock, X,
-  Award, ThumbsUp, Settings, RefreshCw, Truck, Headset
+  Award, ThumbsUp, Settings, RefreshCw, Truck, Headset, Moon, Sparkles
 } from 'lucide-react';
 import Header from './components/Header';
 import ProductCard from './components/ProductCard';
@@ -589,6 +589,284 @@ export default function App() {
     }
   }, []);
 
+  // Single Source of Truth Hash-Driven Router (حل مشكلة سهم الرجوع في المتصفح والهاتف جذرياً)
+  const syncViewWithHash = () => {
+    const rawHash = window.location.hash || '';
+    const hash = rawHash.replace(/^#/, '');
+
+    // 1. Admin Dashboard
+    if (hash === 'admin') {
+      setIsAdminDashboardOpen(true);
+      setSelectedProduct(null);
+      setIsCartOpen(false);
+      setIsProfileOpen(false);
+      setIsFavoritesOpen(false);
+      setIsWarrantyOpen(false);
+      setIsTrackingOpen(false);
+      setIsCheckoutOpen(false);
+      setIsAuthOpen(false);
+      setIsInfoModalOpen(false);
+      setIsBranchesOpen(false);
+      setIsDeveloperModalOpen(false);
+      return;
+    } else {
+      setIsAdminDashboardOpen(false);
+    }
+
+    // 2. Product Details (#product-xyz)
+    if (hash.startsWith('product-')) {
+      const prodId = hash.replace('product-', '');
+      const matched = products.find(p => p.id === prodId);
+      if (matched) {
+        setSelectedProduct(matched);
+      }
+    } else {
+      setSelectedProduct(null);
+      setInitialSizeFromUrl(undefined);
+    }
+
+    // 3. Cart & Checkout
+    setIsCartOpen(hash === 'cart');
+    setIsCheckoutOpen(hash === 'checkout');
+
+    // 4. Favorites
+    setIsFavoritesOpen(hash === 'favorites');
+
+    // 5. User Profile
+    setIsProfileOpen(hash === 'profile');
+
+    // 6. Warranty
+    setIsWarrantyOpen(hash === 'warranty');
+
+    // 7. Tracking
+    setIsTrackingOpen(hash === 'tracking');
+
+    // 8. Branches
+    setIsBranchesOpen(hash === 'branches');
+
+    // 9. Auth
+    setIsAuthOpen(hash === 'auth');
+
+    // 10. Info Pages (#info-privacy, #info-terms, #info-returns, #info-faq)
+    if (hash.startsWith('info')) {
+      const tabMatch = hash.replace('info-', '') as InfoTabType;
+      if (['privacy', 'terms', 'returns', 'faq'].includes(tabMatch)) {
+        setInfoModalTab(tabMatch);
+      }
+      setIsInfoModalOpen(true);
+    } else {
+      setIsInfoModalOpen(false);
+    }
+
+    // 11. Developer Modal
+    setIsDeveloperModalOpen(hash === 'developer');
+
+    // 12. Category Routing (#category-mattresses, #category-pillows, #category-bedding, #category-best-sellers)
+    if (hash.startsWith('category-')) {
+      const cat = hash.replace('category-', '');
+      setSelectedCategory(cat);
+      setCurrentPage(1);
+    } else if (['mattresses', 'pillows', 'bedding', 'best-sellers'].includes(hash)) {
+      setSelectedCategory(hash);
+      setCurrentPage(1);
+    } else if (!hash && !isAdminDashboardOpen) {
+      setSelectedCategory('all');
+    }
+  };
+
+  // Category navigation that pushes browser history
+  const navigateCategory = (catId: string, kw?: string) => {
+    if (kw) {
+      setSearchQuery(kw);
+    } else {
+      setSearchQuery('');
+    }
+    if (catId === 'all' && !kw) {
+      if (window.location.hash) {
+        window.location.hash = '';
+      } else {
+        setSelectedCategory('all');
+        setCurrentPage(1);
+      }
+    } else {
+      window.location.hash = `category-${catId}`;
+    }
+    setCurrentPage(1);
+    const catalogElement = document.getElementById('product-catalog-section');
+    if (catalogElement) {
+      catalogElement.scrollIntoView({ behavior: 'smooth' });
+    } else {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
+  // Open / Close Handlers (تعتمد كلياً على تغيير الـ Hash لإضافة سجل في تاريخ المتصفح)
+  const openAdminDashboard = () => {
+    window.location.hash = 'admin';
+  };
+
+  const closeAdminDashboard = () => {
+    if (window.location.hash === '#admin') {
+      window.history.back();
+    } else {
+      window.location.hash = '';
+    }
+  };
+
+  const openProductModal = (prod: Product, size?: string) => {
+    if (size) setInitialSizeFromUrl(size);
+    window.location.hash = `product-${prod.id}`;
+  };
+
+  const closeProductModal = () => {
+    if (window.location.hash.startsWith('#product')) {
+      window.history.back();
+    } else {
+      window.location.hash = '';
+    }
+  };
+
+  const openProfileModal = () => {
+    window.location.hash = 'profile';
+  };
+
+  const closeProfileModal = () => {
+    if (window.location.hash === '#profile') {
+      window.history.back();
+    } else {
+      window.location.hash = '';
+    }
+  };
+
+  const openCartModal = () => {
+    window.location.hash = 'cart';
+  };
+
+  const closeCartModal = () => {
+    if (window.location.hash === '#cart') {
+      window.history.back();
+    } else {
+      window.location.hash = '';
+    }
+  };
+
+  const openFavoritesModal = () => {
+    window.location.hash = 'favorites';
+  };
+
+  const closeFavoritesModal = () => {
+    if (window.location.hash === '#favorites') {
+      window.history.back();
+    } else {
+      window.location.hash = '';
+    }
+  };
+
+  const openWarrantyModal = (info?: any) => {
+    if (info) setScannedWarrantyInfo(info);
+    window.location.hash = 'warranty';
+  };
+
+  const closeWarrantyModal = () => {
+    setScannedWarrantyInfo(null);
+    if (window.location.hash === '#warranty') {
+      window.history.back();
+    } else {
+      window.location.hash = '';
+    }
+  };
+
+  const openTrackingModal = (query?: string) => {
+    if (query) setTrackingSearchQuery(query);
+    window.location.hash = 'tracking';
+  };
+
+  const closeTrackingModal = () => {
+    setTrackingSearchQuery('');
+    if (window.location.hash === '#tracking') {
+      window.history.back();
+    } else {
+      window.location.hash = '';
+    }
+  };
+
+  const openCheckoutModal = () => {
+    window.location.hash = 'checkout';
+  };
+
+  const closeCheckoutModal = () => {
+    if (window.location.hash === '#checkout') {
+      window.history.back();
+    } else {
+      window.location.hash = '';
+    }
+  };
+
+  const openAuthModal = () => {
+    window.location.hash = 'auth';
+  };
+
+  const closeAuthModal = () => {
+    if (window.location.hash === '#auth') {
+      window.history.back();
+    } else {
+      window.location.hash = '';
+    }
+  };
+
+  const openBranchesModal = () => {
+    window.location.hash = 'branches';
+  };
+
+  const closeBranchesModal = () => {
+    if (window.location.hash === '#branches') {
+      window.history.back();
+    } else {
+      window.location.hash = '';
+    }
+  };
+
+  const openInfoModal = (tab: InfoTabType = 'privacy') => {
+    window.location.hash = `info-${tab}`;
+  };
+
+  const closeInfoModal = () => {
+    if (window.location.hash.startsWith('#info')) {
+      window.history.back();
+    } else {
+      window.location.hash = '';
+    }
+  };
+
+  const openDeveloperModal = () => {
+    window.location.hash = 'developer';
+  };
+
+  const closeDeveloperModal = () => {
+    if (window.location.hash === '#developer') {
+      window.history.back();
+    } else {
+      window.location.hash = '';
+    }
+  };
+
+  // Listen to both hashchange and popstate events
+  useEffect(() => {
+    const searchParams = new URLSearchParams(window.location.search);
+    if (searchParams.get('admin') === 'true' && window.location.hash !== '#admin') {
+      window.location.hash = 'admin';
+    }
+
+    syncViewWithHash();
+
+    window.addEventListener('hashchange', syncViewWithHash);
+    window.addEventListener('popstate', syncViewWithHash);
+    return () => {
+      window.removeEventListener('hashchange', syncViewWithHash);
+      window.removeEventListener('popstate', syncViewWithHash);
+    };
+  }, [products]);
+
   // Dismiss cart reminder if cart or checkout is opened
   useEffect(() => {
     if (isCartOpen || isCheckoutOpen) {
@@ -641,7 +919,7 @@ export default function App() {
     }
     updateCartState(updatedCart);
     triggerToast(`تمت إضافة ${quantity} من "${product.name}" إلى السلة.`);
-    setIsCartOpen(true);
+    openCartModal();
   };
 
   const handleUpdateCartQuantity = (productId: string, quantity: number, selectedSize?: string) => {
@@ -811,11 +1089,10 @@ export default function App() {
         return (
           <React.Fragment key="sec-hero">
             <HeroSlider
-              onNavigateCategory={(cat) => { setSelectedCategory(cat); setCurrentPage(1); }}
-              onOpenWarranty={() => setIsWarrantyOpen(true)}
+              onNavigateCategory={(cat) => navigateCategory(cat)}
+              onOpenWarranty={() => openWarrantyModal()}
               onActivatePromo={() => {
-                setSelectedCategory('all');
-                setCurrentPage(1);
+                navigateCategory('all');
                 triggerToast('تم تفعيل عرض العروسة الفاخر! الخصم مطبق تلقائياً في السلة.');
               }}
               sitePhrases={sitePhrases}
@@ -828,15 +1105,7 @@ export default function App() {
             <CategoriesGrid
               selectedCategory={selectedCategory}
               sitePhrases={sitePhrases}
-              onSelectCategory={(catId, kw) => {
-                setSelectedCategory(catId);
-                if (kw) {
-                  setSearchQuery(kw);
-                } else {
-                  setSearchQuery('');
-                }
-                setCurrentPage(1);
-              }}
+              onSelectCategory={(catId, kw) => navigateCategory(catId, kw)}
             />
           </React.Fragment>
         );
@@ -845,7 +1114,7 @@ export default function App() {
           <React.Fragment key="sec-quiz">
             <SleepQuiz
               onAddToCart={handleAddToCart}
-              onOpenDetails={(p) => setSelectedProduct(p)}
+              onOpenDetails={(p) => openProductModal(p)}
               products={products}
             />
           </React.Fragment>
@@ -860,7 +1129,7 @@ export default function App() {
         return (
           <React.Fragment key="sec-iso">
             <ISOBanner
-              onOpenWarranty={() => setIsWarrantyOpen(true)}
+              onOpenWarranty={() => openWarrantyModal()}
               sitePhrases={sitePhrases}
             />
           </React.Fragment>
@@ -876,6 +1145,76 @@ export default function App() {
   const sectionsBeforeCatalog = isHomepage && catalogIdx !== -1 ? homepageOrder.slice(0, catalogIdx) : (isHomepage ? homepageOrder : []);
   const sectionsAfterCatalog = isHomepage && catalogIdx !== -1 ? homepageOrder.slice(catalogIdx + 1) : [];
 
+  // Dedicated Full Standalone Page View for Admin Dashboard (صفحة كاملة مستقلة)
+  if (isAdminDashboardOpen) {
+    return (
+      <div className="min-h-screen bg-[#F8FAFC]">
+        {/* Toast Alert */}
+        {toastMessage && (
+          <div className="fixed bottom-6 right-6 bg-charcoal text-white px-5 py-3 rounded-xl shadow-2xl z-[99999] flex items-center gap-2 animate-bounce border-l-4 border-primary text-xs sm:text-sm font-sans">
+            <Check className="w-4 h-4 text-primary shrink-0" />
+            <span>{toastMessage}</span>
+          </div>
+        )}
+
+        <AdminDashboardModal
+          isOpen={isAdminDashboardOpen}
+          onClose={closeAdminDashboard}
+          products={products}
+          onUpdateProducts={(newProds) => {
+            setProducts(newProds);
+            const updatedMeta = saveProductsToCache(newProds);
+            setCacheMetadata(updatedMeta);
+            syncProductsToSupabase(newProds);
+            if (typeof BroadcastChannel !== 'undefined') {
+              try {
+                const bc = new BroadcastChannel('morbido_store_sync');
+                bc.postMessage({ type: 'PRODUCTS_UPDATED', products: newProds });
+                bc.close();
+              } catch (e) { }
+            }
+          }}
+          cacheMetadata={cacheMetadata}
+          onForceResetCache={() => {
+            const { products: resetProds, metadata } = forceResetCache();
+            setProducts(resetProds);
+            setCacheMetadata(metadata);
+            syncProductsToSupabase(resetProds);
+            if (typeof BroadcastChannel !== 'undefined') {
+              try {
+                const bc = new BroadcastChannel('morbido_store_sync');
+                bc.postMessage({ type: 'PRODUCTS_UPDATED', products: resetProds });
+                bc.close();
+              } catch (e) { }
+            }
+            triggerToast('تمت إعادة تهيئة ومزامنة الذاكرة المؤقتة لمنتجات المتجر بنجاح!');
+          }}
+          triggerToast={triggerToast}
+          sitePhrases={sitePhrases}
+          onUpdatePhrases={(newPhrases) => {
+            setSitePhrases(newPhrases);
+            localStorage.setItem('morbido_site_phrases', JSON.stringify(newPhrases));
+            syncSitePhrasesToSupabase(newPhrases);
+            if (typeof BroadcastChannel !== 'undefined') {
+              try {
+                const bc = new BroadcastChannel('morbido_store_sync');
+                bc.postMessage({ type: 'PHRASES_UPDATED', phrases: newPhrases });
+                bc.close();
+              } catch (e) { }
+            }
+          }}
+          currentUser={currentUser}
+          reviews={reviews}
+          onUpdateReviews={handleUpdateReviews}
+          coupons={coupons}
+          onUpdateCoupons={handleUpdateCoupons}
+          shippingConfig={shippingConfig}
+          onUpdateShippingConfig={handleUpdateShippingConfig}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-[#FBFBFB] text-[#1A1C1C] flex flex-col font-sans selection:bg-primary/20 selection:text-primary pb-16 md:pb-0">
 
@@ -890,21 +1229,21 @@ export default function App() {
       {/* Primary Navigation Header */}
       <Header
         currentCategory={selectedCategory}
-        setCategory={(cat) => { setSelectedCategory(cat); setCurrentPage(1); }}
+        setCategory={(cat) => navigateCategory(cat)}
         searchQuery={searchQuery}
         setSearchQuery={(q) => { setSearchQuery(q); setCurrentPage(1); }}
         cartCount={cart.reduce((sum, item) => sum + item.quantity, 0)}
-        openCart={() => setIsCartOpen(true)}
-        openFavorites={() => setIsFavoritesOpen(true)}
+        openCart={openCartModal}
+        openFavorites={openFavoritesModal}
         favoritesCount={favorites.length}
-        openWarranty={() => setIsWarrantyOpen(true)}
-        openTracking={() => setIsTrackingOpen(true)}
-        openBranches={() => setIsBranchesOpen(true)}
+        openWarranty={() => openWarrantyModal()}
+        openTracking={() => openTrackingModal()}
+        openBranches={openBranchesModal}
         currentUser={currentUser}
         onLogout={handleLogout}
-        onOpenAuth={() => setIsAuthOpen(true)}
-        onOpenAdmin={() => setIsAdminDashboardOpen(true)}
-        onOpenProfile={() => setIsProfileOpen(true)}
+        onOpenAuth={openAuthModal}
+        onOpenAdmin={openAdminDashboard}
+        onOpenProfile={openProfileModal}
         mobileMenuOpen={mobileMenuOpen}
         setMobileMenuOpen={setMobileMenuOpen}
         sitePhrases={sitePhrases}
@@ -920,12 +1259,7 @@ export default function App() {
         <div className="mb-10 text-right scroll-mt-28" id="product-catalog-section">
           <div className="flex items-center gap-1 text-muted-gray text-xs sm:text-sm mb-3">
             <button
-              onClick={() => {
-                setSelectedCategory('all');
-                setSearchQuery('');
-                setCurrentPage(1);
-                window.scrollTo({ top: 0, behavior: 'smooth' });
-              }}
+              onClick={() => navigateCategory('all')}
               className="hover:text-primary transition-colors font-bold cursor-pointer flex items-center gap-1 text-[#004D95]"
             >
               <span>🏠 الصفحة الرئيسية</span>
@@ -973,12 +1307,7 @@ export default function App() {
                 {(selectedCategory !== 'all' || searchQuery !== '') && (
                   <button
                     type="button"
-                    onClick={() => {
-                      setSelectedCategory('all');
-                      setSearchQuery('');
-                      setCurrentPage(1);
-                      window.scrollTo({ top: 0, behavior: 'smooth' });
-                    }}
+                    onClick={() => navigateCategory('all')}
                     className="bg-[#004D95] hover:bg-[#003C75] text-white text-xs font-bold px-3 py-1.5 rounded-xl transition-all shadow-sm flex items-center gap-1 cursor-pointer active:scale-95"
                   >
                     <span>🏠 العودة للرئيسية وإظهار كل المنتجات</span>
@@ -1014,7 +1343,7 @@ export default function App() {
                   يرجى تجربة كلمات بحثية مختلفة أو اختيار قسم آخر من شريط التنقل لعرض المنتجات المتاحة حالياً.
                 </p>
                 <button
-                  onClick={() => { setSearchQuery(''); setSelectedCategory('all'); }}
+                  onClick={() => navigateCategory('all')}
                   className="bg-primary text-white font-bold text-sm px-6 py-2.5 rounded-lg hover:bg-primary-hover transition-colors"
                 >
                   إعادة تهيئة الفلتر
@@ -1027,7 +1356,7 @@ export default function App() {
                     key={product.id}
                     product={product}
                     onAddToCart={(p) => handleAddToCart(p, 1)}
-                    onOpenDetails={(p) => setSelectedProduct(p)}
+                    onOpenDetails={(p) => openProductModal(p)}
                     isFavorite={favorites.some(fav => fav.id === product.id)}
                     onToggleFavorite={handleToggleFavorite}
                   />
@@ -1084,7 +1413,7 @@ export default function App() {
               <ul className="space-y-2">
                 <li>
                   <button
-                    onClick={() => { setSelectedCategory('best-sellers'); setCurrentPage(1); }}
+                    onClick={() => navigateCategory('best-sellers')}
                     className={`w-full flex items-center justify-between p-2.5 rounded-lg transition-all text-sm cursor-pointer ${selectedCategory === 'best-sellers'
                         ? 'bg-primary text-white font-bold'
                         : 'text-secondary hover:bg-gray-50'
@@ -1096,85 +1425,68 @@ export default function App() {
                 </li>
                 <li>
                   <button
-                    onClick={() => { setSelectedCategory('pillows'); setCurrentPage(1); }}
+                    onClick={() => navigateCategory('pillows')}
                     className={`w-full flex items-center justify-between p-2.5 rounded-lg transition-all text-sm cursor-pointer ${selectedCategory === 'pillows'
                         ? 'bg-primary text-white font-bold'
                         : 'text-secondary hover:bg-gray-50'
                       }`}
                   >
-                    <Bed className="w-4 h-4" />
-                    <span>مخدات طبية وفندقية</span>
+                    <Moon className="w-4 h-4" />
+                    <span>المخدات الطبية والفندقية</span>
                   </button>
                 </li>
                 <li>
                   <button
-                    onClick={() => { setSelectedCategory('bedding'); setCurrentPage(1); }}
+                    onClick={() => navigateCategory('bedding')}
                     className={`w-full flex items-center justify-between p-2.5 rounded-lg transition-all text-sm cursor-pointer ${selectedCategory === 'bedding'
                         ? 'bg-primary text-white font-bold'
                         : 'text-secondary hover:bg-gray-50'
                       }`}
                   >
-                    <Grid className="w-4 h-4" />
-                    <span>مفروشات ولحف دافئة</span>
+                    <Sparkles className="w-4 h-4" />
+                    <span>المفروشات والألحفة الفاخرة</span>
                   </button>
                 </li>
                 <li>
                   <button
-                    onClick={() => { setSelectedCategory('mattresses'); setCurrentPage(1); }}
+                    onClick={() => navigateCategory('mattresses')}
                     className={`w-full flex items-center justify-between p-2.5 rounded-lg transition-all text-sm cursor-pointer ${selectedCategory === 'mattresses'
                         ? 'bg-primary text-white font-bold'
                         : 'text-secondary hover:bg-gray-50'
                       }`}
                   >
                     <Bed className="w-4 h-4" />
-                    <span>مراتب سوست متصلة ومنفصلة</span>
-                  </button>
-                </li>
-                <li>
-                  <button
-                    onClick={() => { setSelectedCategory('all'); setCurrentPage(1); }}
-                    className={`w-full flex items-center justify-between p-2.5 rounded-lg transition-all text-sm cursor-pointer ${selectedCategory === 'all'
-                        ? 'bg-primary text-white font-bold'
-                        : 'text-secondary hover:bg-gray-50'
-                      }`}
-                  >
-                    <Gift className="w-4 h-4" />
-                    <span>عرض الكل والخصومات</span>
+                    <span>المراتب الطبية والسوست</span>
                   </button>
                 </li>
               </ul>
             </div>
 
-            {/* Sidebar Promo Card 2: Bride Offer Banner (Matches user's image exactly) */}
-            <div className="relative rounded-xl overflow-hidden aspect-[4/5] shadow-lg group">
-              {/* Background gradient for text contrast */}
-              <div className="absolute inset-0 bg-gradient-to-t from-primary/95 via-primary/40 to-transparent z-10" />
-
-              <img
-                src="https://lh3.googleusercontent.com/aida-public/AB6AXuB1yeyfL5rFcxmWQ3ltVBdZ6MWF0G_Yf7Mv3nouvX4Y9BFiNnCeWKqJZhIacchBJ8JeeLl-RhVn002j5vRCl4hvDUo_nm_AuSjCX0E9SAYb-ik44hmb0uW_IUGSePgPZpuTrzpQdhKXXAQ81_R5sL9R_imNsqUvcfsCMrGcjLNtGILiTVL6CMnX_Oqcf4ZGxqTzI7mcbZh0iyursCdK0tm1NXUBq4Z4LRYks3XTYlmnz0K-h1GKkdAR"
-                alt="عرض العروسة"
-                className="absolute inset-0 w-full h-full object-cover transition-transform duration-700 group-hover:scale-110"
-                referrerPolicy="no-referrer"
-              />
-
-              <div className="absolute bottom-6 right-6 left-6 z-20 text-white text-right space-y-2">
-                <span className="text-[10px] sm:text-xs font-bold bg-status-discount inline-block px-2.5 py-1 rounded-md">
-                  خصم 15% كامل
-                </span>
-                <h4 className="text-xl sm:text-2xl font-black">عرض العروسة الفاخر</h4>
-                <p className="text-xs text-gray-200 leading-relaxed font-light">
-                  أفضل وأوفر الباقات الجاهزة لتجهيز بيت الزوجية بمراتب ومفروشات معتمدة.
-                </p>
-                <button
-                  onClick={() => {
-                    setSelectedCategory('all');
+            {/* Sidebar Card 2: Price Filter */}
+            <div className="bg-white rounded-xl shadow-sm p-5 border border-border-light text-right">
+              <h3 className="font-bold text-base text-charcoal mb-4 border-b border-border-light pb-3">
+                تصفية حسب نطاق السعر
+              </h3>
+              <div className="space-y-4">
+                <div className="flex justify-between items-center text-xs font-mono text-muted-gray">
+                  <span>{minPrice.toLocaleString('ar-EG')} ج.م</span>
+                  <span>{maxPrice.toLocaleString('ar-EG')} ج.م</span>
+                </div>
+                <input
+                  type="range"
+                  min="0"
+                  max={absoluteMaxPrice}
+                  step="100"
+                  value={maxPrice}
+                  onChange={(e) => {
+                    setMaxPrice(Number(e.target.value));
                     setCurrentPage(1);
-                    alert('تم تفعيل عرض العروسة! يمكنك تصفح المنتجات بخصم ١٥٪ الإضافي المطبق تلقائياً عند السلة!');
                   }}
-                  className="bg-white text-primary px-5 py-2 rounded-lg font-bold text-xs hover:bg-primary-light hover:text-[#0f2000] transition-colors shadow mt-2 cursor-pointer"
-                >
-                  تسوق العرض الآن
-                </button>
+                  className="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer accent-primary"
+                />
+                <p className="text-xs text-muted-gray text-center font-bold">
+                  الحد الأقصى الحالي: <span className="text-primary font-mono">{maxPrice.toLocaleString('ar-EG')}</span> ج.م
+                </p>
               </div>
             </div>
 
@@ -1249,26 +1561,20 @@ export default function App() {
 
       {/* Footer */}
       <Footer
-        onCategoryChange={(cat) => { setSelectedCategory(cat); setCurrentPage(1); }}
-        onOpenWarranty={() => setIsWarrantyOpen(true)}
-        onOpenTracking={() => setIsTrackingOpen(true)}
-        onOpenInfoTab={(tab) => {
-          setInfoModalTab(tab);
-          setIsInfoModalOpen(true);
-        }}
+        onCategoryChange={(cat) => navigateCategory(cat)}
+        onOpenWarranty={() => openWarrantyModal()}
+        onOpenTracking={() => openTrackingModal()}
+        onOpenInfoTab={(tab) => openInfoModal(tab)}
         sitePhrases={sitePhrases}
       />
 
-      {/* --- Overlay Modals & Drawers --- */}
+      {/* --- Overlay Modals & Drawers with Browser Back Button Support --- */}
 
       {/* 1. Product Details Specifications Modal */}
       {selectedProduct && (
         <ProductDetailsModal
           product={products.find(p => p.id === selectedProduct.id) || selectedProduct}
-          onClose={() => {
-            setSelectedProduct(null);
-            setInitialSizeFromUrl(undefined);
-          }}
+          onClose={closeProductModal}
           onAddToCart={handleAddToCart}
           initialSize={initialSizeFromUrl}
         />
@@ -1277,11 +1583,14 @@ export default function App() {
       {/* 2. Side Cart Drawer */}
       <CartDrawer
         isOpen={isCartOpen}
-        onClose={() => setIsCartOpen(false)}
+        onClose={closeCartModal}
         cartItems={cart}
         onUpdateQuantity={handleUpdateCartQuantity}
         onRemoveItem={handleRemoveCartItem}
-        onStartCheckout={handleStartCheckout}
+        onStartCheckout={() => {
+          closeCartModal();
+          openCheckoutModal();
+        }}
         shippingConfig={shippingConfig}
       />
 
@@ -1290,10 +1599,7 @@ export default function App() {
         <WarrantyModal
           prefilledInfo={scannedWarrantyInfo}
           currentUser={currentUser}
-          onClose={() => {
-            setIsWarrantyOpen(false);
-            setScannedWarrantyInfo(null);
-          }}
+          onClose={closeWarrantyModal}
         />
       )}
 
@@ -1301,7 +1607,7 @@ export default function App() {
       {isCheckoutOpen && (
         <OrderConfirmationModal
           cartItems={cart}
-          onClose={() => setIsCheckoutOpen(false)}
+          onClose={closeCheckoutModal}
           onOrderSuccess={handleOrderSuccess}
           onClearCart={() => updateCartState([])}
           onAddReview={(newReview) => {
@@ -1319,10 +1625,7 @@ export default function App() {
           }}
           currentUser={currentUser}
           coupons={coupons}
-          onOpenWarranty={(info) => {
-            if (info) setScannedWarrantyInfo(info);
-            setIsWarrantyOpen(true);
-          }}
+          onOpenWarranty={(info) => openWarrantyModal(info)}
           shippingConfig={shippingConfig}
         />
       )}
@@ -1330,12 +1633,9 @@ export default function App() {
       {/* 4.5 Order Tracking Modal (تتبع حالة الطلب للعميل المسجل وغير المسجل) */}
       <OrderTrackingModal
         isOpen={isTrackingOpen}
-        onClose={() => {
-          setIsTrackingOpen(false);
-          setTrackingSearchQuery('');
-        }}
+        onClose={closeTrackingModal}
         initialQuery={trackingSearchQuery}
-        onOpenWarranty={() => setIsWarrantyOpen(true)}
+        onOpenWarranty={() => openWarrantyModal()}
       />
 
       {/* 5. Our Store Branches Modal (فروعنا) */}
@@ -1348,7 +1648,7 @@ export default function App() {
                 <span>عناوين فروع ومراكز توزيع موربيدو</span>
               </h2>
               <button
-                onClick={() => setIsBranchesOpen(false)}
+                onClick={closeBranchesModal}
                 className="p-1 rounded-full hover:bg-gray-200 text-gray-500 cursor-pointer"
               >
                 <X className="w-6 h-6" />
@@ -1399,7 +1699,7 @@ export default function App() {
 
             <div className="p-4 bg-gray-50 border-t border-border-light flex justify-end">
               <button
-                onClick={() => setIsBranchesOpen(false)}
+                onClick={closeBranchesModal}
                 className="bg-primary text-white font-bold text-sm px-6 py-2 rounded-lg cursor-pointer"
               >
                 إغلاق النافذة
@@ -1412,7 +1712,7 @@ export default function App() {
       {/* 6. Auth Modal (تسجيل الدخول / إنشاء حساب) */}
       <AuthModal
         isOpen={isAuthOpen}
-        onClose={() => setIsAuthOpen(false)}
+        onClose={closeAuthModal}
         onAuthSuccess={handleAuthSuccess}
       />
 
@@ -1420,15 +1720,15 @@ export default function App() {
       {isInfoModalOpen && (
         <InfoPagesModal
           initialTab={infoModalTab}
-          onClose={() => setIsInfoModalOpen(false)}
-          onOpenWarranty={() => setIsWarrantyOpen(true)}
+          onClose={closeInfoModal}
+          onOpenWarranty={() => openWarrantyModal()}
         />
       )}
 
       {/* 8. Developer Profile Modal (ياسين صبري العوامي) */}
       {isDeveloperModalOpen && (
         <DeveloperModal
-          onClose={() => setIsDeveloperModalOpen(false)}
+          onClose={closeDeveloperModal}
         />
       )}
 
@@ -1436,7 +1736,7 @@ export default function App() {
       {isProfileOpen && currentUser && (
         <UserProfileModal
           isOpen={isProfileOpen}
-          onClose={() => setIsProfileOpen(false)}
+          onClose={closeProfileModal}
           currentUser={currentUser}
           onUpdateUser={(updatedUser) => {
             setCurrentUser(updatedUser);
@@ -1450,68 +1750,10 @@ export default function App() {
         />
       )}
 
-      {/* 7. Admin / Designer Control Panel */}
-      {isAdminDashboardOpen && (
-        <AdminDashboardModal
-          isOpen={isAdminDashboardOpen}
-          onClose={() => setIsAdminDashboardOpen(false)}
-          products={products}
-          onUpdateProducts={(newProds) => {
-            setProducts(newProds);
-            const updatedMeta = saveProductsToCache(newProds);
-            setCacheMetadata(updatedMeta);
-            syncProductsToSupabase(newProds);
-            if (typeof BroadcastChannel !== 'undefined') {
-              try {
-                const bc = new BroadcastChannel('morbido_store_sync');
-                bc.postMessage({ type: 'PRODUCTS_UPDATED', products: newProds });
-                bc.close();
-              } catch (e) { }
-            }
-          }}
-          cacheMetadata={cacheMetadata}
-          onForceResetCache={() => {
-            const { products: resetProds, metadata } = forceResetCache();
-            setProducts(resetProds);
-            setCacheMetadata(metadata);
-            syncProductsToSupabase(resetProds);
-            if (typeof BroadcastChannel !== 'undefined') {
-              try {
-                const bc = new BroadcastChannel('morbido_store_sync');
-                bc.postMessage({ type: 'PRODUCTS_UPDATED', products: resetProds });
-                bc.close();
-              } catch (e) { }
-            }
-            triggerToast('تمت إعادة تهيئة ومزامنة الذاكرة المؤقتة لمنتجات المتجر بنجاح!');
-          }}
-          triggerToast={triggerToast}
-          sitePhrases={sitePhrases}
-          onUpdatePhrases={(newPhrases) => {
-            setSitePhrases(newPhrases);
-            localStorage.setItem('morbido_site_phrases', JSON.stringify(newPhrases));
-            syncSitePhrasesToSupabase(newPhrases);
-            if (typeof BroadcastChannel !== 'undefined') {
-              try {
-                const bc = new BroadcastChannel('morbido_store_sync');
-                bc.postMessage({ type: 'PHRASES_UPDATED', phrases: newPhrases });
-                bc.close();
-              } catch (e) { }
-            }
-          }}
-          currentUser={currentUser}
-          reviews={reviews}
-          onUpdateReviews={handleUpdateReviews}
-          coupons={coupons}
-          onUpdateCoupons={handleUpdateCoupons}
-          shippingConfig={shippingConfig}
-          onUpdateShippingConfig={handleUpdateShippingConfig}
-        />
-      )}
-
       {/* 8. Favorites Drawer */}
       <FavoritesDrawer
         isOpen={isFavoritesOpen}
-        onClose={() => setIsFavoritesOpen(false)}
+        onClose={closeFavoritesModal}
         favorites={favorites}
         onRemoveFavorite={(product) => handleToggleFavorite(product)}
         onClearAllFavorites={() => setFavorites([])}
@@ -1519,17 +1761,17 @@ export default function App() {
         onAddAllToCart={() => {
           favorites.forEach(p => handleAddToCart(p, 1));
           setFavorites([]);
-          setIsFavoritesOpen(false);
+          closeFavoritesModal();
           triggerToast('🎉 تمت إضافة جميع منتجاتك المفضلة إلى سلة الشراء بنجاح!');
         }}
-        onOpenProductDetails={(product) => setSelectedProduct(product)}
+        onOpenProductDetails={(product) => openProductModal(product)}
       />
 
       {/* 9. AI Chatbot Widget */}
       {!isAdminDashboardOpen && !isProfileOpen && !isAuthOpen && !mobileMenuOpen && (
         <AIChatbot
           favorites={favorites}
-          onOpenFavorites={() => setIsFavoritesOpen(true)}
+          onOpenFavorites={openFavoritesModal}
           onAddToCart={(p) => handleAddToCart(p, 1)}
           products={products}
         />
@@ -1597,7 +1839,7 @@ export default function App() {
             </button>
             <button
               onClick={() => {
-                setIsCartOpen(true);
+                openCartModal();
                 setShowCartReminder(false);
               }}
               className="bg-primary hover:bg-[#3ca092] text-white px-4 py-2 rounded-xl text-xs font-extrabold shadow-md shadow-primary/20 transition-all active:scale-95 flex items-center gap-1.5 cursor-pointer flex-row-reverse"

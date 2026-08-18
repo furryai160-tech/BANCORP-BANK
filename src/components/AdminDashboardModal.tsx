@@ -5,11 +5,13 @@ import {
   Edit, CheckCircle2, AlertCircle, RefreshCw, UserCheck, Phone, Search, Eye,
   TrendingUp, Coins, Percent, Map, Settings, Star, FileSpreadsheet, UploadCloud,
   Check, AlertTriangle, QrCode, Printer, Lock, Unlock, KeyRound, Receipt, FileText, ShieldCheck, Truck, MapPin, Sparkles, Bot, ShieldAlert, Award,
-  Users, UserPlus, Smartphone, MessageSquare, Copy, ExternalLink, Calendar, CreditCard, Filter, ArrowUpDown, User, Tag, Layers
+  Users, UserPlus, Smartphone, MessageSquare, Copy, ExternalLink, Calendar, CreditCard, Filter, ArrowUpDown, User, Tag, Layers,
+  Menu, Store, LayoutDashboard, ChevronRight, ChevronLeft, LogOut, Globe, Home
 } from 'lucide-react';
 import { Product, Order, Coupon, WarrantyRequest, ShippingConfig, StaffPermissions } from '../types';
 import { CATEGORIES, GOVERNORATES, DEFAULT_SHIPPING_CONFIG } from '../data';
-import { getOrdersFromDatabase, getWarrantiesFromDatabase, subscribeToOrders, subscribeToWarranties, updateOrderStatusInSupabase, updateOrderPaymentStatusInSupabase, syncSitePhrasesToSupabase, syncUsersToSupabase, subscribeToUsers, saveUserProfileToSupabase, syncSecurityCredentialsToSupabase, fetchSecurityCredentialsFromSupabase, getCurrentUserSync, deleteWarrantyFromDatabase, saveWarrantyToDatabase, normalizeWarranty, syncTelegramSettingsToSupabase, fetchTelegramSettingsFromSupabase, syncWarrantiesFromOrders } from '../lib/supabase';
+import { getOrdersFromDatabase, getWarrantiesFromDatabase, subscribeToOrders, subscribeToWarranties, updateOrderStatusInSupabase, updateOrderPaymentStatusInSupabase, syncSitePhrasesToSupabase, syncUsersToSupabase, subscribeToUsers, saveUserProfileToSupabase, syncSecurityCredentialsToSupabase, fetchSecurityCredentialsFromSupabase, getCurrentUserSync, deleteWarrantyFromDatabase, saveWarrantyToDatabase, normalizeWarranty, syncTelegramSettingsToSupabase, fetchTelegramSettingsFromSupabase, syncWarrantiesFromOrders, syncProductsToSupabase } from '../lib/supabase';
+import { saveProductsToCache } from '../lib/cache';
 import { sendTelegramTestMessage, TelegramRecipient, DEFAULT_TELEGRAM_TOKEN } from '../lib/telegram';
 import * as XLSX from 'xlsx';
 import QRCode from 'qrcode';
@@ -266,6 +268,9 @@ export default function AdminDashboardModal({
   const [invoiceSearch, setInvoiceSearch] = useState('');
   const [invoiceStatusFilter, setInvoiceStatusFilter] = useState<'all' | 'paid' | 'cod'>('all');
   const [selectedInvoiceModalOrder, setSelectedInvoiceModalOrder] = useState<any | null>(null);
+
+  // Mobile Sidebar Drawer state for full-page dashboard
+  const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
 
   // Customer & Invoice Smart Search states (بحث شامل بالاسم ورقم الموبايل وبيانات الفاتورة والمشتريات)
   const [customerSearchQuery, setCustomerSearchQuery] = useState('');
@@ -2160,248 +2165,741 @@ ${itemsText}
     window.open(`https://wa.me/20${phone}?text=${encodeURIComponent(msg)}`, '_blank');
   };
 
-  return (
-    <div className="fixed inset-0 bg-black/60 backdrop-blur-md z-50 flex items-center justify-center p-0 sm:p-4 overflow-y-auto">
-      <div className="bg-white rounded-none sm:rounded-2xl w-full max-w-5xl shadow-2xl overflow-hidden relative h-full sm:h-auto max-h-[100vh] sm:max-h-[92vh] flex flex-col text-right font-sans animate-in fade-in zoom-in duration-300">
+  // ==========================================
+  // BULK PRICING & CATEGORY/SIZE ADJUSTMENT STATE & LOGIC
+  // ==========================================
+  const [bulkPriceCategory, setBulkPriceCategory] = useState<string>('mattresses_all');
+  const [bulkPriceOperation, setBulkPriceOperation] = useState<'increase' | 'decrease' | 'set'>('increase');
+  const [bulkPriceType, setBulkPriceType] = useState<'fixed' | 'percent'>('fixed');
+  const [bulkPriceAmount, setBulkPriceAmount] = useState<number>(2000);
+  const [bulkPriceScope, setBulkPriceScope] = useState<'all' | 'sizes_only' | 'base_only'>('all');
+  const [bulkPriceUpdateOldPrice, setBulkPriceUpdateOldPrice] = useState<boolean>(true);
+  const [bulkPriceRoundTo50, setBulkPriceRoundTo50] = useState<boolean>(false);
+  const [bulkCustomSelectedIds, setBulkCustomSelectedIds] = useState<string[]>([]);
+  const [bulkPriceSearch, setBulkPriceSearch] = useState<string>('');
+  const [showBulkPriceConfirmModal, setShowBulkPriceConfirmModal] = useState<boolean>(false);
+  const [isApplyingBulkPrice, setIsApplyingBulkPrice] = useState<boolean>(false);
 
-        {/* Header bar */}
-        <div className="p-4 sm:p-5 border-b border-gray-100 flex justify-between items-center bg-gray-50 flex-shrink-0">
-          <div className="flex items-center gap-2">
-            <Shield className="w-5 h-5 text-primary" />
-            <h2 className="text-lg font-black text-charcoal">
-              {isDesigner ? 'لوحة تحكم مصمم الموقع' : isStaff ? `لوحة تحكم الموظف (${currentUser?.name || 'فريق العمل'})` : 'لوحة تحكم الإدارة ومتابعة المبيعات'}
-            </h2>
-            <span className="bg-primary/15 text-primary text-xs font-bold px-2 py-0.5 rounded-full">
-              {isStaff ? 'صلاحيات محددة' : 'موربيدو بد Morbido'}
-            </span>
-          </div>
+  // Filter products matching category / subtype / custom selection
+  const getProductsForBulkPricing = useMemo(() => {
+    return products.filter((p) => {
+      // 1. Category / Subtype filter
+      if (bulkPriceCategory === 'custom') {
+        if (!bulkCustomSelectedIds.includes(p.id)) return false;
+      } else if (bulkPriceCategory === 'mattresses_all') {
+        const isMattress = p.category === 'mattresses' || p.name.includes('مرتب') || p.name.includes('سوست') || p.name.includes('سوسة');
+        if (!isMattress) return false;
+      } else if (bulkPriceCategory === 'mattresses_pocket') {
+        const text = `${p.name} ${p.description || ''} ${p.tag || ''}`.toLowerCase();
+        const isPocket = text.includes('منفصل') || text.includes('منفصله') || text.includes('بوكيت') || text.includes('pocket');
+        if (!isPocket) return false;
+      } else if (bulkPriceCategory === 'mattresses_connected') {
+        const text = `${p.name} ${p.description || ''} ${p.tag || ''}`.toLowerCase();
+        const isConnected = text.includes('متصل') || text.includes('متصله') || text.includes('بونيل') || text.includes('bonnell') || (text.includes('سوست') && !text.includes('منفصل') && !text.includes('بوكيت'));
+        if (!isConnected) return false;
+      } else if (bulkPriceCategory === 'mattresses_medical') {
+        const text = `${p.name} ${p.description || ''} ${p.tag || ''}`.toLowerCase();
+        const isMedical = text.includes('طبية') || text.includes('طبي') || text.includes('فوم') || text.includes('ميموري') || text.includes('اسفنج مضغوط') || text.includes('ضغط عالي') || text.includes('ريبوند');
+        if (!isMedical) return false;
+      } else if (bulkPriceCategory !== 'all') {
+        if (p.category !== bulkPriceCategory) return false;
+      }
+
+      // 2. Search Keyword filter
+      if (bulkPriceSearch.trim()) {
+        const q = bulkPriceSearch.trim().toLowerCase();
+        const matchName = p.name.toLowerCase().includes(q);
+        const matchSerial = (p.serialNumber || '').toLowerCase().includes(q);
+        if (!matchName && !matchSerial) return false;
+      }
+
+      return true;
+    });
+  }, [products, bulkPriceCategory, bulkCustomSelectedIds, bulkPriceSearch]);
+
+  // Price Calculation Engine
+  const calculateNewPrice = (currentPrice: number): number => {
+    let result = currentPrice;
+    if (bulkPriceOperation === 'set') {
+      result = bulkPriceAmount;
+    } else if (bulkPriceOperation === 'increase') {
+      if (bulkPriceType === 'fixed') {
+        result = currentPrice + bulkPriceAmount;
+      } else {
+        result = currentPrice + Math.round((currentPrice * bulkPriceAmount) / 100);
+      }
+    } else if (bulkPriceOperation === 'decrease') {
+      if (bulkPriceType === 'fixed') {
+        result = Math.max(1, currentPrice - bulkPriceAmount);
+      } else {
+        result = Math.max(1, currentPrice - Math.round((currentPrice * bulkPriceAmount) / 100));
+      }
+    }
+
+    if (bulkPriceRoundTo50) {
+      result = Math.round(result / 50) * 50;
+    }
+
+    return Math.max(1, Math.round(result));
+  };
+
+  // Preview List for Table
+  const bulkPreviewItems = useMemo(() => {
+    const items: Array<{
+      productId: string;
+      productName: string;
+      category: string;
+      type: 'base' | 'size';
+      sizeName?: string;
+      oldPrice: number;
+      newPrice: number;
+      diff: number;
+    }> = [];
+
+    getProductsForBulkPricing.forEach((p) => {
+      // Base Price
+      if (bulkPriceScope === 'all' || bulkPriceScope === 'base_only') {
+        const newBasePrice = calculateNewPrice(p.price);
+        items.push({
+          productId: p.id,
+          productName: p.name,
+          category: p.category || 'mattresses',
+          type: 'base',
+          oldPrice: p.price,
+          newPrice: newBasePrice,
+          diff: newBasePrice - p.price,
+        });
+      }
+
+      // Sizes
+      if (bulkPriceScope === 'all' || bulkPriceScope === 'sizes_only') {
+        if (p.sizes && p.sizes.length > 0) {
+          p.sizes.forEach((sz) => {
+            const newSizePrice = calculateNewPrice(sz.price);
+            items.push({
+              productId: p.id,
+              productName: p.name,
+              category: p.category || 'mattresses',
+              type: 'size',
+              sizeName: sz.size,
+              oldPrice: sz.price,
+              newPrice: newSizePrice,
+              diff: newSizePrice - sz.price,
+            });
+          });
+        }
+      }
+    });
+
+    return items;
+  }, [getProductsForBulkPricing, bulkPriceOperation, bulkPriceType, bulkPriceAmount, bulkPriceScope, bulkPriceRoundTo50]);
+
+  // Execute Bulk Adjustment
+  const handleExecuteBulkPriceAdjustment = async () => {
+    if (getProductsForBulkPricing.length === 0) {
+      triggerToast('⚠️ لم يتم العثور على منتجات مطابقة لتطبيق التعديل عليها!');
+      return;
+    }
+
+    setIsApplyingBulkPrice(true);
+
+    try {
+      const targetProductIds = new Set(getProductsForBulkPricing.map(p => p.id));
+
+      const updatedProducts = products.map((prod) => {
+        if (!targetProductIds.has(prod.id)) return prod;
+
+        let updatedProd = { ...prod };
+
+        // 1. Update Base Price
+        if (bulkPriceScope === 'all' || bulkPriceScope === 'base_only') {
+          const newPrice = calculateNewPrice(prod.price);
+          const oldCurrentPrice = prod.price;
+
+          updatedProd.price = newPrice;
+          if (bulkPriceUpdateOldPrice) {
+            if (bulkPriceOperation === 'decrease') {
+              updatedProd.oldPrice = oldCurrentPrice;
+            } else if (prod.oldPrice) {
+              updatedProd.oldPrice = calculateNewPrice(prod.oldPrice);
+            }
+          }
+        }
+
+        // 2. Update Sizes
+        if (bulkPriceScope === 'all' || bulkPriceScope === 'sizes_only') {
+          if (prod.sizes && prod.sizes.length > 0) {
+            updatedProd.sizes = prod.sizes.map((sz) => {
+              const newSizePrice = calculateNewPrice(sz.price);
+              const oldCurrentSizePrice = sz.price;
+
+              return {
+                ...sz,
+                price: newSizePrice,
+                oldPrice: bulkPriceUpdateOldPrice && bulkPriceOperation === 'decrease'
+                  ? oldCurrentSizePrice
+                  : (sz.oldPrice ? calculateNewPrice(sz.oldPrice) : sz.oldPrice)
+              };
+            });
+          }
+        }
+
+        return updatedProd;
+      });
+
+      // Update in State
+      onUpdateProducts(updatedProducts);
+
+      // Save to Cache & Sync to Supabase
+      saveProductsToCache(updatedProducts);
+      await syncProductsToSupabase(updatedProducts);
+
+      if (typeof BroadcastChannel !== 'undefined') {
+        try {
+          const bc = new BroadcastChannel('morbido_store_sync');
+          bc.postMessage({ type: 'PRODUCTS_UPDATED', products: updatedProducts });
+          bc.close();
+        } catch (e) {}
+      }
+
+      setShowBulkPriceConfirmModal(false);
+      triggerToast(`🎉 تم بنجاح تعديل وتحديث أسعار ${bulkPreviewItems.length} مقاس ومنتج بالمتجر وقاعدة البيانات! 🚀`);
+    } catch (err: any) {
+      console.error(err);
+      triggerToast('❌ حدث خطأ أثناء تطبيق التعديل، يرجى المحاولة ثانية');
+    } finally {
+      setIsApplyingBulkPrice(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 bg-[#F8FAFC] flex flex-col md:flex-row overflow-hidden text-right font-sans dir-rtl select-none md:select-auto animate-in fade-in duration-300">
+
+      {/* 1. Mobile Top Bar (Visible only on mobile/tablet) */}
+      <div className="md:hidden bg-[#0B1528] text-white p-3.5 border-b border-slate-800 flex items-center justify-between z-30 shrink-0 shadow-md">
+        <div className="flex items-center gap-2.5">
           <button
-            onClick={onClose}
-            className="p-1.5 rounded-full hover:bg-200 text-muted-gray hover:text-charcoal transition-colors cursor-pointer"
+            type="button"
+            onClick={() => setIsMobileSidebarOpen(!isMobileSidebarOpen)}
+            className="p-2 rounded-xl bg-slate-800 text-white hover:bg-slate-700 active:scale-95 transition-all cursor-pointer"
+            title="فتح القائمة الجانبية"
           >
-            <X className="w-6 h-6" />
+            <Menu className="w-5 h-5 text-teal-400" />
+          </button>
+          <div className="flex items-center gap-2">
+            <span className="w-7 h-7 rounded-lg bg-primary text-white flex items-center justify-center font-black text-xs shadow-sm">M</span>
+            <div>
+              <h2 className="text-xs font-black leading-none">موربيدو بد Morbido</h2>
+              <span className="text-[10px] text-teal-400 font-bold">لوحة التحكم المركزية</span>
+            </div>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={onClose}
+          className="flex items-center gap-1.5 bg-gradient-to-r from-primary to-teal-600 hover:from-primary/90 text-white px-3 py-1.5 rounded-xl text-xs font-bold transition-all shadow-sm active:scale-95 cursor-pointer"
+        >
+          <Store className="w-3.5 h-3.5" />
+          <span>المتجر</span>
+        </button>
+      </div>
+
+      {/* 2. Mobile Drawer Backdrop */}
+      {isMobileSidebarOpen && (
+        <div
+          onClick={() => setIsMobileSidebarOpen(false)}
+          className="fixed inset-0 bg-black/60 backdrop-blur-xs z-40 md:hidden animate-in fade-in duration-200"
+        />
+      )}
+
+      {/* 3. Dedicated Sidebar Navigation (Full Height) */}
+      <aside className={`fixed md:static top-0 right-0 bottom-0 w-72 md:w-72 bg-[#0B1528] text-slate-200 z-50 md:z-auto flex flex-col border-l border-slate-800 shadow-2xl md:shadow-none transition-transform duration-300 ease-in-out shrink-0 ${
+        isMobileSidebarOpen ? 'translate-x-0' : 'translate-x-full md:translate-x-0'
+      }`}>
+        {/* Brand & User Header */}
+        <div className="p-4 border-b border-slate-800/80 space-y-3 shrink-0 bg-slate-950/40">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2.5">
+              <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-primary to-sky-700 flex items-center justify-center text-white font-black text-lg shadow-md shadow-primary/20">
+                M
+              </div>
+              <div>
+                <h2 className="font-black text-sm text-white tracking-wide">لوحة تحكم موربيدو</h2>
+                <div className="flex items-center gap-1.5 mt-0.5">
+                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                  <span className="text-[10px] font-bold text-emerald-400">متصل بالسيستم 🟢</span>
+                </div>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setIsMobileSidebarOpen(false)}
+              className="p-1 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white md:hidden cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+
+          {/* User Role Card */}
+          <div className="bg-slate-900/90 rounded-xl p-2.5 border border-slate-800 flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-lg bg-slate-800 text-teal-300 flex items-center justify-center font-bold text-xs shrink-0">
+              <ShieldCheck className="w-4 h-4 text-teal-400" />
+            </div>
+            <div className="flex-1 min-w-0">
+              <p className="text-xs font-bold text-white truncate">
+                {currentUser?.name || (isDesigner ? 'المصمم المعتمد' : 'مدير النظام')}
+              </p>
+              <p className="text-[10px] text-slate-400 truncate">
+                {isDesigner ? 'صلاحيات التصميم والتحكم' : isStaff ? 'فريق العمل والمبيعات' : 'الإدارة العامة الكاملة (Super Admin)'}
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* Categorized Menu Links (Scrollable Sidebar) */}
+        <div className="flex-1 overflow-y-auto p-3 space-y-4 scrollbar-thin scrollbar-thumb-slate-800">
+          
+          {/* Group 1: التحليلات والبحث السريع */}
+          <div className="space-y-1">
+            <span className="text-[10px] font-black text-slate-400 px-3 uppercase tracking-wider block">
+              التحليلات والمتابعة
+            </span>
+
+            {(isAdmin || permissions.canManageOrders) && (
+              <button
+                type="button"
+                onClick={() => { setActiveTab('analytics'); setIsMobileSidebarOpen(false); }}
+                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                  activeTab === 'analytics'
+                    ? 'bg-[#004D95] text-white shadow-md shadow-blue-900/30'
+                    : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  <TrendingUp className={`w-4 h-4 ${activeTab === 'analytics' ? 'text-teal-300' : 'text-slate-400'}`} />
+                  <span>📊 التقارير والأرباح</span>
+                </div>
+              </button>
+            )}
+
+            {(isAdmin || permissions.canManageOrders || permissions.canManageWarranty) && (
+              <button
+                type="button"
+                onClick={() => { setActiveTab('customer_search'); setIsMobileSidebarOpen(false); }}
+                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                  activeTab === 'customer_search'
+                    ? 'bg-[#004D95] text-white shadow-md shadow-blue-900/30 ring-1 ring-sky-400'
+                    : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  <Search className={`w-4 h-4 ${activeTab === 'customer_search' ? 'text-sky-300 animate-pulse' : 'text-sky-400'}`} />
+                  <span>🔍 بحث الفواتير والعملاء</span>
+                </div>
+                <span className="bg-sky-500/20 text-sky-300 text-[10px] font-mono font-bold px-2 py-0.5 rounded-full border border-sky-400/30">
+                  {orders.length}
+                </span>
+              </button>
+            )}
+          </div>
+
+          {/* Group 2: المبيعات والطلبات */}
+          <div className="space-y-1">
+            <span className="text-[10px] font-black text-slate-400 px-3 uppercase tracking-wider block">
+              المبيعات والفواتير
+            </span>
+
+            {(isAdmin || permissions.canManageOrders) && (
+              <button
+                type="button"
+                onClick={() => { setActiveTab('orders'); setIsMobileSidebarOpen(false); }}
+                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                  activeTab === 'orders'
+                    ? 'bg-[#004D95] text-white shadow-md'
+                    : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  <ShoppingBag className={`w-4 h-4 ${activeTab === 'orders' ? 'text-teal-300' : 'text-slate-400'}`} />
+                  <span>الطلبات الواردة</span>
+                </div>
+                <span className="bg-blue-500/20 text-blue-300 text-[10px] font-mono font-bold px-2 py-0.5 rounded-full">
+                  {orders.length}
+                </span>
+              </button>
+            )}
+
+            {(isAdmin || permissions.canManageWarranty) && (
+              <button
+                type="button"
+                onClick={() => { setActiveTab('invoices'); setIsMobileSidebarOpen(false); }}
+                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                  activeTab === 'invoices'
+                    ? 'bg-emerald-700 text-white shadow-md'
+                    : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  <ShieldCheck className={`w-4 h-4 ${activeTab === 'invoices' ? 'text-emerald-300' : 'text-emerald-400'}`} />
+                  <span>الضمان الرقمي المفعّل</span>
+                </div>
+                <span className="bg-emerald-500/20 text-emerald-300 text-[10px] font-mono font-bold px-2 py-0.5 rounded-full">
+                  {warranties.length}
+                </span>
+              </button>
+            )}
+          </div>
+
+          {/* Group 3: المنتجات والكتالوج */}
+          <div className="space-y-1">
+            <span className="text-[10px] font-black text-slate-400 px-3 uppercase tracking-wider block">
+              الكتالوج والمخزون
+            </span>
+
+            {(isAdmin || permissions.canManageProducts) && (
+              <button
+                type="button"
+                onClick={() => { setActiveTab('products'); setIsMobileSidebarOpen(false); }}
+                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                  activeTab === 'products'
+                    ? 'bg-[#004D95] text-white shadow-md'
+                    : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  <Package className={`w-4 h-4 ${activeTab === 'products' ? 'text-teal-300' : 'text-slate-400'}`} />
+                  <span>إدارة المنتجات والمقاسات</span>
+                </div>
+                <span className="bg-slate-800 text-slate-300 text-[10px] font-mono font-bold px-2 py-0.5 rounded-full">
+                  {products.length}
+                </span>
+              </button>
+            )}
+
+            {(isAdmin || permissions.canManageProducts) && (
+              <button
+                type="button"
+                onClick={() => { setActiveTab('bulk_pricing'); setIsMobileSidebarOpen(false); }}
+                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                  activeTab === 'bulk_pricing'
+                    ? 'bg-gradient-to-r from-amber-600 to-amber-700 text-white shadow-md shadow-amber-900/40 ring-1 ring-amber-400'
+                    : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  <Coins className={`w-4 h-4 ${activeTab === 'bulk_pricing' ? 'text-white' : 'text-amber-400 animate-pulse'}`} />
+                  <span>⚡ تعديل الأسعار والمقاسات (+ / -)</span>
+                </div>
+                <span className="bg-amber-500/20 text-amber-300 text-[9px] font-bold px-2 py-0.5 rounded-full border border-amber-400/30">
+                  شامل
+                </span>
+              </button>
+            )}
+
+            {(isAdmin || permissions.canManageLabels) && (
+              <button
+                type="button"
+                onClick={() => { setActiveTab('labels'); setIsMobileSidebarOpen(false); }}
+                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                  activeTab === 'labels'
+                    ? 'bg-[#004D95] text-white shadow-md'
+                    : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  <QrCode className={`w-4 h-4 ${activeTab === 'labels' ? 'text-emerald-300' : 'text-emerald-400 animate-pulse'}`} />
+                  <span>ملصقات الـ QR والباركود</span>
+                </div>
+              </button>
+            )}
+          </div>
+
+          {/* Group 4: التسويق والمتجر */}
+          <div className="space-y-1">
+            <span className="text-[10px] font-black text-slate-400 px-3 uppercase tracking-wider block">
+              التسويق وإعدادات المتجر
+            </span>
+
+            {(isAdmin || permissions.canManageCoupons) && (
+              <button
+                type="button"
+                onClick={() => { setActiveTab('coupons'); setIsMobileSidebarOpen(false); }}
+                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                  activeTab === 'coupons'
+                    ? 'bg-[#004D95] text-white shadow-md'
+                    : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  <Percent className={`w-4 h-4 ${activeTab === 'coupons' ? 'text-emerald-300' : 'text-emerald-400'}`} />
+                  <span>كوبونات الخصم</span>
+                </div>
+                <span className="bg-emerald-500/20 text-emerald-300 text-[10px] font-mono font-bold px-2 py-0.5 rounded-full">
+                  {coupons.length}
+                </span>
+              </button>
+            )}
+
+            {(isAdmin || permissions.canManagePhrases || permissions.canManageProducts) && (
+              <button
+                type="button"
+                onClick={() => { setActiveTab('reviews'); setIsMobileSidebarOpen(false); }}
+                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                  activeTab === 'reviews'
+                    ? 'bg-[#004D95] text-white shadow-md'
+                    : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  <Star className={`w-4 h-4 ${activeTab === 'reviews' ? 'text-amber-300' : 'text-amber-400'}`} />
+                  <span>التقييمات والآراء</span>
+                </div>
+                <span className="bg-amber-500/20 text-amber-300 text-[10px] font-mono font-bold px-2 py-0.5 rounded-full">
+                  {reviews.length}
+                </span>
+              </button>
+            )}
+
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => { setActiveTab('shipping'); setIsMobileSidebarOpen(false); }}
+                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                  activeTab === 'shipping'
+                    ? 'bg-[#004D95] text-white shadow-md'
+                    : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  <Truck className={`w-4 h-4 ${activeTab === 'shipping' ? 'text-sky-300' : 'text-sky-400'}`} />
+                  <span>أسعار الشحن والمحافظات</span>
+                </div>
+              </button>
+            )}
+
+            {(isAdmin || permissions.canManagePhrases) && (
+              <button
+                type="button"
+                onClick={() => { setActiveTab('designer_phrases'); setIsMobileSidebarOpen(false); }}
+                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                  activeTab === 'designer_phrases'
+                    ? 'bg-[#004D95] text-white shadow-md'
+                    : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  <Settings className={`w-4 h-4 ${activeTab === 'designer_phrases' ? 'text-teal-300' : 'text-slate-400'}`} />
+                  <span>نصوص وبانرات الموقع</span>
+                </div>
+              </button>
+            )}
+          </div>
+
+          {/* Group 5: الحسابات والأمان والذكاء الاصطناعي */}
+          <div className="space-y-1">
+            <span className="text-[10px] font-black text-slate-400 px-3 uppercase tracking-wider block">
+              الحسابات والذكاء الاصطناعي
+            </span>
+
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => { setActiveTab('gemini_key'); setIsMobileSidebarOpen(false); }}
+                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                  activeTab === 'gemini_key'
+                    ? 'bg-purple-800 text-white shadow-md ring-1 ring-purple-400'
+                    : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  <Bot className={`w-4 h-4 ${activeTab === 'gemini_key' ? 'text-purple-300' : 'text-purple-400'}`} />
+                  <span>مفتاح Gemini API (البوت)</span>
+                </div>
+              </button>
+            )}
+
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => { setActiveTab('telegram'); setIsMobileSidebarOpen(false); }}
+                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                  activeTab === 'telegram'
+                    ? 'bg-[#004D95] text-white shadow-md'
+                    : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  <Send className={`w-4 h-4 ${activeTab === 'telegram' ? 'text-sky-300' : 'text-sky-400'}`} />
+                  <span>ربط بوت تلجرام</span>
+                </div>
+                {isBotUnlocked ? (
+                  <Unlock className="w-3.5 h-3.5 text-emerald-400" />
+                ) : (
+                  <Lock className="w-3.5 h-3.5 text-slate-500" />
+                )}
+              </button>
+            )}
+
+            {(isAdmin || permissions.canManageUsers) && (
+              <button
+                type="button"
+                onClick={() => { setActiveTab('users'); setIsMobileSidebarOpen(false); }}
+                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                  activeTab === 'users'
+                    ? 'bg-purple-700 text-white shadow-md'
+                    : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  <ShieldCheck className={`w-4 h-4 ${activeTab === 'users' ? 'text-purple-300' : 'text-purple-400'}`} />
+                  <span>الحسابات والصلاحيات (RBAC)</span>
+                </div>
+              </button>
+            )}
+
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => { setActiveTab('security'); setIsMobileSidebarOpen(false); }}
+                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                  activeTab === 'security'
+                    ? 'bg-[#004D95] text-white shadow-md'
+                    : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  <Key className={`w-4 h-4 ${activeTab === 'security' ? 'text-amber-300' : 'text-amber-400'}`} />
+                  <span>الحماية وتغيير كلمة السر</span>
+                </div>
+              </button>
+            )}
+
+            {isDesigner && (
+              <button
+                type="button"
+                onClick={() => { setActiveTab('designer_security'); setIsMobileSidebarOpen(false); }}
+                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                  activeTab === 'designer_security'
+                    ? 'bg-[#004D95] text-white shadow-md'
+                    : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  <Key className="w-4 h-4 text-teal-400" />
+                  <span>حساب وأمان المصمم</span>
+                </div>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Sidebar Footer: Return to Store & Actions */}
+        <div className="p-3.5 border-t border-slate-800 space-y-2 shrink-0 bg-slate-950/60">
+          <button
+            type="button"
+            onClick={onClose}
+            className="w-full bg-gradient-to-r from-primary to-teal-600 hover:from-primary/90 hover:to-teal-500 text-white py-3 px-3.5 rounded-xl font-black text-xs shadow-lg shadow-primary/20 transition-all flex items-center justify-center gap-2 active:scale-95 cursor-pointer"
+          >
+            <Store className="w-4 h-4" />
+            <span>العودة وتصفح المتجر 🛍️</span>
           </button>
         </div>
+      </aside>
 
-        {/* Navigation Tabs */}
-        <div className="bg-gray-100 border-b border-gray-200 p-2 flex flex-nowrap overflow-x-auto sm:flex-wrap gap-1 justify-start sm:justify-end shrink-0 scrollbar-thin">
-          {isDesigner ? (
-            <>
-              <button
-                onClick={() => setActiveTab('designer_security')}
-                className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${activeTab === 'designer_security' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
-                  }`}
-              >
-                <Key className="w-4 h-4" />
-                <span>حساب المصمم والأمان</span>
-              </button>
+      {/* 4. Main Dashboard Page Content Canvas */}
+      <main className="flex-1 flex flex-col min-w-0 bg-[#F8FAFC] overflow-hidden">
+        
+        {/* Top Header Bar for Desktop / Tablets */}
+        <header className="bg-white border-b border-gray-200 px-4 sm:px-6 py-3.5 flex items-center justify-between gap-4 shrink-0 shadow-2xs z-10">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setIsMobileSidebarOpen(true)}
+              className="md:hidden p-2 rounded-xl bg-gray-100 text-gray-700 hover:bg-gray-200 cursor-pointer"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+            
+            <div>
+              <div className="flex items-center gap-2 text-xs text-gray-400">
+                <span>لوحة التحكم</span>
+                <span>/</span>
+                <span className="font-black text-[#004D95]">
+                  {activeTab === 'analytics' ? 'التقارير والأرباح' :
+                   activeTab === 'customer_search' ? 'بحث الفواتير والعملاء' :
+                   activeTab === 'orders' ? 'الطلبات الواردة' :
+                   activeTab === 'invoices' ? 'الضمان الرقمي المفعّل' :
+                   activeTab === 'products' ? 'إدارة المنتجات والمقاسات' :
+                   activeTab === 'bulk_pricing' ? '⚡ تعديل الأسعار والمقاسات' :
+                   activeTab === 'labels' ? 'ملصقات QR والباركود' :
+                   activeTab === 'reviews' ? 'التقييمات والآراء' :
+                   activeTab === 'coupons' ? 'كوبونات الخصم' :
+                   activeTab === 'shipping' ? 'أسعار الشحن والمحافظات' :
+                   activeTab === 'users' ? 'الحسابات والصلاحيات (RBAC)' :
+                   activeTab === 'gemini_key' ? 'مفتاح Gemini API' :
+                   activeTab === 'telegram' ? 'ربط بوت تلجرام' :
+                   activeTab === 'designer_phrases' ? 'تعديل نصوص الموقع' : 'لوحة التحكم'}
+                </span>
+              </div>
+              <h1 className="text-sm sm:text-base md:text-lg font-black text-charcoal mt-0.5">
+                {activeTab === 'analytics' && '📊 تقارير المبيعات وتحليلات الأرباح'}
+                {activeTab === 'customer_search' && '🔍 محرك بحث الفواتير والعملاء والمشتريات'}
+                {activeTab === 'orders' && '📦 سجل الطلبات والمبيعات الواردة'}
+                {activeTab === 'invoices' && '🛡️ شهادات الضمان المعتمد والفواتير'}
+                {activeTab === 'products' && '🛏️ إدارة الكتالوج والمنتجات والأسعار'}
+                {activeTab === 'bulk_pricing' && '⚡ وحدة التعديل الجماعي الذكي للأسعار والمقاسات'}
+                {activeTab === 'labels' && '📱 ملصقات الباركود والـ QR الرقمية'}
+                {activeTab === 'reviews' && '⭐ إدارة التقييمات وآراء العملاء'}
+                {activeTab === 'coupons' && '🎟️ إدارة كوبونات وأكواد الخصم'}
+                {activeTab === 'shipping' && '🚚 إعدادات الشحن وتكلفة المحافظات'}
+                {activeTab === 'users' && '👥 صلاحيات وحسابات طاقم العمل'}
+                {activeTab === 'gemini_key' && '🤖 مفتاح الذكاء الاصطناعي للبوت'}
+                {activeTab === 'telegram' && '✈️ إشعارات بوت تلجرام للطلبات'}
+                {activeTab === 'designer_phrases' && '✍️ نصوص وعناوين وبانرات المتجر'}
+                {activeTab === 'security' && '🔒 الحماية وتغيير بيانات الدخول'}
+                {activeTab === 'designer_security' && '🔑 أمان حساب المصمم'}
+              </h1>
+            </div>
+          </div>
 
-              <button
-                onClick={() => setActiveTab('designer_phrases')}
-                className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${activeTab === 'designer_phrases' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
-                  }`}
-              >
-                <Settings className="w-4 h-4" />
-                <span>تعديل نصوص الموقع</span>
-              </button>
+          {/* Quick Header Badges & Store Back Button */}
+          <div className="flex items-center gap-2.5">
+            <div className="hidden lg:flex items-center gap-3 bg-gray-50 border border-gray-200 px-3.5 py-1.5 rounded-xl text-xs font-mono">
+              <span className="text-gray-500 font-sans">الطلبات: <strong className="text-blue-700 font-black font-mono">{orders.length}</strong></span>
+              <span className="text-gray-300">|</span>
+              <span className="text-gray-500 font-sans">المبيعات: <strong className="text-emerald-700 font-black font-mono">{totalRevenue.toLocaleString('ar-EG')} ج.م</strong></span>
+            </div>
 
-              <button
-                onClick={() => setActiveTab('products')}
-                className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${activeTab === 'products' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
-                  }`}
-              >
-                <Package className="w-4 h-4" />
-                <span>إدارة المنتجات والمقاسات</span>
-              </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('bulk_pricing')}
+              className={`px-3.5 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 transition-all cursor-pointer shadow-sm active:scale-95 ${
+                activeTab === 'bulk_pricing'
+                  ? 'bg-amber-600 text-white'
+                  : 'bg-amber-500 hover:bg-amber-600 text-slate-950 shadow-amber-500/20'
+              }`}
+              title="تعديل وزيادة/تخفيض أسعار الأصناف والمقاسات دفعة واحدة"
+            >
+              <Coins className="w-4 h-4" />
+              <span>⚡ تعديل الأسعار والمقاسات</span>
+            </button>
 
-              <button
-                onClick={() => setActiveTab('labels')}
-                className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${activeTab === 'labels' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
-                  }`}
-              >
-                <QrCode className="w-4 h-4 text-emerald-600 animate-pulse" />
-                <span>ملصقات الـ QR والباركود</span>
-              </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="bg-gray-100 hover:bg-gray-200 text-charcoal px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer border border-gray-300 active:scale-95 shadow-2xs"
+              title="العودة لتصفح متجر موربيدو الرئيسي"
+            >
+              <Store className="w-4 h-4 text-primary" />
+              <span className="hidden sm:inline">العودة للمتجر</span>
+            </button>
+          </div>
+        </header>
 
-              <button
-                onClick={() => setActiveTab('reviews')}
-                className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${activeTab === 'reviews' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
-                  }`}
-              >
-                <Star className="w-4 h-4 text-amber-500" />
-                <span>إدارة التقييمات والآراء</span>
-              </button>
-            </>
-          ) : (
-            <>
-              {isAdmin && (
-                <button
-                  onClick={() => setActiveTab('security')}
-                  className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${activeTab === 'security' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
-                    }`}
-                >
-                  <Key className="w-4 h-4" />
-                  <span>الحماية والوصول</span>
-                </button>
-              )}
-
-              {isAdmin && (
-                <button
-                  onClick={() => setActiveTab('gemini_key')}
-                  className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${activeTab === 'gemini_key'
-                      ? 'bg-purple-800 text-white shadow-lg ring-2 ring-purple-300'
-                      : 'bg-purple-50 hover:bg-purple-100 text-purple-900 border border-purple-200'
-                    }`}
-                >
-                  <Bot className="w-4 h-4 text-purple-600" />
-                  <span>🔑 مفتاح Gemini API (تغذية البوت)</span>
-                </button>
-              )}
-
-              {(isAdmin || permissions.canManagePhrases) && (
-                <button
-                  onClick={() => setActiveTab('designer_phrases')}
-                  className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${activeTab === 'designer_phrases' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
-                    }`}
-                >
-                  <Settings className="w-4 h-4" />
-                  <span>نصوص الموقع (المصمم)</span>
-                </button>
-              )}
-
-              {isAdmin && (
-                <button
-                  onClick={() => setActiveTab('telegram')}
-                  className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${activeTab === 'telegram' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
-                    }`}
-                >
-                  <Send className="w-4 h-4" />
-                  <span>ربط بوت تلجرام</span>
-                  {isBotUnlocked ? (
-                    <Unlock className="w-3.5 h-3.5 text-green-400 mr-0.5" />
-                  ) : (
-                    <Lock className="w-3.5 h-3.5 opacity-70 mr-0.5" />
-                  )}
-                </button>
-              )}
-
-              {(isAdmin || permissions.canManageProducts) && (
-                <button
-                  onClick={() => setActiveTab('products')}
-                  className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${activeTab === 'products' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
-                    }`}
-                >
-                  <Package className="w-4 h-4" />
-                  <span>إدارة المنتجات والمقاسات</span>
-                </button>
-              )}
-
-              {(isAdmin || permissions.canManageLabels) && (
-                <button
-                  onClick={() => setActiveTab('labels')}
-                  className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${activeTab === 'labels' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
-                    }`}
-                >
-                  <QrCode className="w-4 h-4 text-emerald-600 animate-pulse" />
-                  <span>ملصقات الـ QR والباركود</span>
-                </button>
-              )}
-
-              {(isAdmin || permissions.canManageOrders) && (
-                <button
-                  onClick={() => setActiveTab('analytics')}
-                  className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${activeTab === 'analytics' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
-                    }`}
-                >
-                  <TrendingUp className="w-4 h-4" />
-                  <span>التقارير والأرباح</span>
-                </button>
-              )}
-
-              {(isAdmin || permissions.canManageOrders || permissions.canManageWarranty) && (
-                <button
-                  onClick={() => setActiveTab('customer_search')}
-                  className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${activeTab === 'customer_search'
-                    ? 'bg-[#004D95] text-white shadow-lg ring-2 ring-blue-300'
-                    : 'bg-blue-50 text-blue-900 hover:bg-blue-100 border border-blue-200'
-                  }`}
-                >
-                  <Search className="w-4 h-4 text-sky-500 animate-pulse" />
-                  <span>🔍 بحث الفواتير والعملاء ({orders.length})</span>
-                </button>
-              )}
-
-              {(isAdmin || permissions.canManageOrders) && (
-                <button
-                  onClick={() => setActiveTab('orders')}
-                  className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${activeTab === 'orders' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
-                    }`}
-                >
-                  <ShoppingBag className="w-4 h-4" />
-                  <span>الطلبات الواردة ({orders.length})</span>
-                </button>
-              )}
-
-              {(isAdmin || permissions.canManageWarranty) && (
-                <button
-                  onClick={() => setActiveTab('invoices')}
-                  className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${activeTab === 'invoices' ? 'bg-emerald-700 text-white shadow' : 'text-charcoal hover:bg-gray-200'
-                    }`}
-                >
-                  <ShieldCheck className="w-4 h-4 text-emerald-400" />
-                  <span>الضمان الرقمي المفعّل ({warranties.length})</span>
-                </button>
-              )}
-
-              {(isAdmin || permissions.canManagePhrases || permissions.canManageProducts) && (
-                <button
-                  onClick={() => setActiveTab('reviews')}
-                  className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${activeTab === 'reviews' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
-                    }`}
-                >
-                  <Star className="w-4 h-4 text-amber-500" />
-                  <span>التقييمات والآراء ({reviews.length})</span>
-                </button>
-              )}
-
-              {(isAdmin || permissions.canManageCoupons) && (
-                <button
-                  onClick={() => setActiveTab('coupons')}
-                  className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${activeTab === 'coupons' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
-                    }`}
-                >
-                  <Percent className="w-4 h-4 text-emerald-500" />
-                  <span>كوبونات الخصم ({coupons.length})</span>
-                </button>
-              )}
-
-              {isAdmin && (
-                <button
-                  onClick={() => setActiveTab('shipping')}
-                  className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${activeTab === 'shipping' ? 'bg-primary text-white shadow' : 'text-charcoal hover:bg-gray-200'
-                    }`}
-                >
-                  <Truck className="w-4 h-4 text-sky-500" />
-                  <span>أسعار الشحن والمحافظات</span>
-                </button>
-              )}
-
-              {(isAdmin || permissions.canManageUsers) && (
-                <button
-                  onClick={() => setActiveTab('users')}
-                  className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${activeTab === 'users' ? 'bg-purple-700 text-white shadow' : 'text-charcoal hover:bg-gray-200'
-                    }`}
-                >
-                  <ShieldCheck className="w-4 h-4 text-purple-300" />
-                  <span>إدارة الحسابات والصلاحيات (RBAC)</span>
-                </button>
-              )}
-            </>
-          )}
-        </div>
-
-        {/* Tab Content Body */}
-        <div className="overflow-y-auto p-4 sm:p-6 flex-1 bg-white">
+        {/* Tab Content Canvas */}
+        <div className="overflow-y-auto p-4 sm:p-6 lg:p-8 flex-1 bg-[#F8FAFC]">
 
           {/* TAB 0: ANALYTICS (التقارير والأرباح) */}
           {activeTab === 'analytics' && (
@@ -4969,6 +5467,16 @@ ${itemsText}
                       </button>
 
                       <button
+                        type="button"
+                        onClick={() => setActiveTab('bulk_pricing')}
+                        className="bg-amber-500 hover:bg-amber-600 text-slate-950 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-black shadow-md shadow-amber-500/20 flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer"
+                        title="تعديل وزيادة/تخفيض أسعار الأصناف والمقاسات دفعة واحدة"
+                      >
+                        <Coins className="w-4 h-4" />
+                        <span>⚡ تعديل الأسعار والمقاسات (+ / -)</span>
+                      </button>
+
+                      <button
                         onClick={() => {
                           setShowExcelUploader(!showExcelUploader);
                           if (!showExcelUploader) {
@@ -5563,6 +6071,494 @@ ${itemsText}
                     </button>
                   </div>
                 </form>
+              )}
+
+            </div>
+          )}
+
+          {/* TAB 2.5: BULK PRICING & SIZES MANAGEMENT (تعديل الأسعار والمقاسات الجماعي الذكي) */}
+          {activeTab === 'bulk_pricing' && (
+            <div className="space-y-6 text-right animate-in fade-in duration-300">
+
+              {/* Header Hero Banner */}
+              <div className="bg-gradient-to-l from-amber-600/15 via-amber-500/10 to-transparent p-6 rounded-3xl border-r-4 border-amber-500 shadow-sm flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <div className="w-10 h-10 rounded-2xl bg-amber-500 text-white flex items-center justify-center shadow-md shadow-amber-500/30">
+                      <Coins className="w-6 h-6 animate-pulse" />
+                    </div>
+                    <div>
+                      <h3 className="text-base sm:text-xl font-black text-charcoal">
+                        ⚡ وحدة التعديل الجماعي للأسعار والمقاسات
+                      </h3>
+                      <p className="text-xs text-muted-gray mt-0.5">
+                        تحكّم بأسعار الأصناف (مراتب طبية، سوست منفصلة، متصلة، مخدات، أو مفروشات) بزيادة أو تخفيض محدد دفعة واحدة لكافة المقاسات.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('products')}
+                    className="bg-white hover:bg-gray-100 text-charcoal px-4 py-2 rounded-xl text-xs font-bold border border-gray-200 shadow-sm transition-all cursor-pointer flex items-center gap-1.5"
+                  >
+                    <Package className="w-4 h-4 text-primary" />
+                    <span>العودة لقائمة المنتجات</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Step 1: Target Category & Mattress Type Selector */}
+              <div className="bg-white p-5 rounded-3xl border border-gray-200 shadow-sm space-y-4">
+                <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 border-b border-gray-100 pb-3">
+                  <div>
+                    <h4 className="font-extrabold text-sm sm:text-base text-charcoal flex items-center gap-2">
+                      <span className="w-6 h-6 rounded-full bg-amber-500 text-white text-xs flex items-center justify-center font-bold">1</span>
+                      <span>اختر الصنف أو نوع المراتب المستهدف بالتعديل:</span>
+                    </h4>
+                    <p className="text-xs text-muted-gray mt-0.5">
+                      حدد القسم بدقة لتطبيق الزيادة أو الخصم على منتجاته ومقاساته فقط دون المساس بباقي المتجر.
+                    </p>
+                  </div>
+                  <span className="text-xs font-mono font-bold text-amber-800 bg-amber-50 px-3 py-1 rounded-full border border-amber-200">
+                    تم مطابقة: {getProductsForBulkPricing.length} منتج
+                  </span>
+                </div>
+
+                {/* Categories Grid Tiles */}
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-3 gap-3">
+                  {[
+                    { id: 'mattresses_pocket', title: 'مراتب السوست المنفصلة', icon: '🛏️', desc: 'Pocket Springs (عزل الحركة)' },
+                    { id: 'mattresses_connected', title: 'مراتب السوست المتصلة', icon: '🛌', desc: 'Bonnell Springs (دعم متين)' },
+                    { id: 'mattresses_medical', title: 'المراتب الطبية والفوم', icon: '🩺', desc: 'Medical & Memory Foam' },
+                    { id: 'mattresses_all', title: 'جميع أنواع المراتب', icon: '🛏️', desc: 'كافة مراتب وموديلات المتجر' },
+                    { id: 'pillows', title: 'المخدات الطبية والفندقية', icon: '☁️', desc: 'مخدات ميموري وفايبر' },
+                    { id: 'all', title: 'جميع منتجات المتجر بالكامل', icon: '🌐', desc: 'كل الكتالوج والمخزون' },
+                  ].map((cat) => {
+                    const isSelected = bulkPriceCategory === cat.id;
+                    return (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() => setBulkPriceCategory(cat.id)}
+                        className={`p-3.5 rounded-2xl border text-right transition-all cursor-pointer flex flex-col justify-between gap-1.5 select-none ${
+                          isSelected
+                            ? 'bg-amber-50/80 border-amber-500 shadow-md ring-2 ring-amber-400/30'
+                            : 'bg-gray-50/50 hover:bg-gray-50 border-gray-200 hover:border-gray-300'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="text-xl">{cat.icon}</span>
+                          <span className={`w-4 h-4 rounded-full border flex items-center justify-center ${
+                            isSelected ? 'bg-amber-500 border-amber-500 text-white' : 'border-gray-300 bg-white'
+                          }`}>
+                            {isSelected && <Check className="w-3 h-3" />}
+                          </span>
+                        </div>
+                        <div>
+                          <h5 className={`text-xs font-black ${isSelected ? 'text-amber-950 font-black' : 'text-charcoal'}`}>
+                            {cat.title}
+                          </h5>
+                          <p className="text-[10px] text-muted-gray line-clamp-1 mt-0.5">
+                            {cat.desc}
+                          </p>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Custom Selection Filter Search */}
+                <div className="pt-2 flex flex-col sm:flex-row gap-3 items-center justify-between border-t border-gray-100">
+                  <div className="relative w-full sm:w-80">
+                    <Search className="w-4 h-4 text-gray-400 absolute right-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={bulkPriceSearch}
+                      onChange={(e) => setBulkPriceSearch(e.target.value)}
+                      placeholder="فلترة إضافية باسم المنتج أو السيريال..."
+                      className="w-full bg-gray-50 border border-gray-200 rounded-xl pr-9 pl-3 py-2 text-xs font-bold text-right focus:bg-white focus:ring-2 focus:ring-amber-500 focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="flex items-center gap-2 text-xs text-muted-gray">
+                    <span>💡 يمكنك أيضاً التخصيص أو البحث لحصر التعديل على موديلات معينة.</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Step 2 & 3: Adjustment Configuration Form */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+
+                {/* Left Form: Operation & Amount Configuration (7 cols) */}
+                <div className="lg:col-span-7 bg-white p-5 rounded-3xl border border-gray-200 shadow-sm space-y-5">
+                  <div className="border-b border-gray-100 pb-3">
+                    <h4 className="font-extrabold text-sm sm:text-base text-charcoal flex items-center gap-2">
+                      <span className="w-6 h-6 rounded-full bg-amber-500 text-white text-xs flex items-center justify-center font-bold">2</span>
+                      <span>تحديد قيمة وطريقة التعديل:</span>
+                    </h4>
+                    <p className="text-xs text-muted-gray mt-0.5">
+                      اختر الزيادة أو الخصم بالمبلغ الثابت (مثال: +2000 جنيه) أو بالنسبة المئوية (%).
+                    </p>
+                  </div>
+
+                  {/* Operation Type Switcher */}
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-black text-charcoal block">نوع العملية المطلوبة:</label>
+                    <div className="grid grid-cols-3 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setBulkPriceOperation('increase')}
+                        className={`py-2.5 px-3 rounded-xl font-extrabold text-xs transition-all flex items-center justify-center gap-1.5 cursor-pointer border ${
+                          bulkPriceOperation === 'increase'
+                            ? 'bg-emerald-600 text-white border-emerald-600 shadow-md shadow-emerald-600/20'
+                            : 'bg-gray-50 hover:bg-gray-100 text-charcoal border-gray-200'
+                        }`}
+                      >
+                        <Plus className="w-4 h-4" />
+                        <span>➕ زيادة بالسعر</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setBulkPriceOperation('decrease')}
+                        className={`py-2.5 px-3 rounded-xl font-extrabold text-xs transition-all flex items-center justify-center gap-1.5 cursor-pointer border ${
+                          bulkPriceOperation === 'decrease'
+                            ? 'bg-red-600 text-white border-red-600 shadow-md shadow-red-600/20'
+                            : 'bg-gray-50 hover:bg-gray-100 text-charcoal border-gray-200'
+                        }`}
+                      >
+                        <Trash2 className="w-4 h-4 rotate-45" />
+                        <span>➖ تخفيض / خصم</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setBulkPriceOperation('set')}
+                        className={`py-2.5 px-3 rounded-xl font-extrabold text-xs transition-all flex items-center justify-center gap-1.5 cursor-pointer border ${
+                          bulkPriceOperation === 'set'
+                            ? 'bg-[#004D95] text-white border-[#004D95] shadow-md shadow-blue-900/20'
+                            : 'bg-gray-50 hover:bg-gray-100 text-charcoal border-gray-200'
+                        }`}
+                      >
+                        <Coins className="w-4 h-4" />
+                        <span>🏷️ تعيين سعر موحد</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Calculation Type & Amount Input */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    {/* Unit Type */}
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-black text-charcoal block">طريقة الحساب:</label>
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setBulkPriceType('fixed')}
+                          className={`py-2 px-3 rounded-xl font-bold text-xs transition-all cursor-pointer border ${
+                            bulkPriceType === 'fixed'
+                              ? 'bg-amber-500 text-slate-950 font-black border-amber-500 shadow-sm'
+                              : 'bg-gray-50 hover:bg-gray-100 text-charcoal border-gray-200'
+                          }`}
+                        >
+                          💵 مبلغ ثابت (جنيه)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setBulkPriceType('percent')}
+                          className={`py-2 px-3 rounded-xl font-bold text-xs transition-all cursor-pointer border ${
+                            bulkPriceType === 'percent'
+                              ? 'bg-amber-500 text-slate-950 font-black border-amber-500 shadow-sm'
+                              : 'bg-gray-50 hover:bg-gray-100 text-charcoal border-gray-200'
+                          }`}
+                        >
+                          📊 نسبة مئوية (%)
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Amount Input */}
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-black text-charcoal block">
+                        قيمة التعديل ({bulkPriceType === 'fixed' ? 'بالجنيه المصري' : 'بالنسبة المئوية %'}): *
+                      </label>
+                      <div className="relative">
+                        <input
+                          type="number"
+                          min={1}
+                          value={bulkPriceAmount}
+                          onChange={(e) => setBulkPriceAmount(Math.max(0, Number(e.target.value)))}
+                          placeholder="مثال: 2000"
+                          className="w-full bg-gray-50 border-2 border-amber-300 rounded-xl px-4 py-2 text-sm font-mono font-black text-center text-charcoal focus:bg-white focus:ring-2 focus:ring-amber-500 focus:outline-none"
+                        />
+                        <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-amber-800">
+                          {bulkPriceType === 'fixed' ? 'ج.م' : '%'}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Quick-Fill Chips */}
+                  <div className="space-y-1.5 pt-1">
+                    <span className="text-[10px] font-bold text-muted-gray block">قيم سريعة جاهزة للاختيار:</span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {bulkPriceType === 'fixed' ? (
+                        [500, 1000, 1500, 2000, 2500, 3000, 4000, 5000].map((val) => (
+                          <button
+                            key={val}
+                            type="button"
+                            onClick={() => setBulkPriceAmount(val)}
+                            className={`text-[11px] font-bold font-mono px-2.5 py-1 rounded-lg border transition-all cursor-pointer ${
+                              bulkPriceAmount === val
+                                ? 'bg-amber-600 text-white border-amber-600 shadow-sm'
+                                : 'bg-gray-50 hover:bg-amber-50 text-charcoal border-gray-200'
+                            }`}
+                          >
+                            +{val.toLocaleString('ar-EG')} ج.م
+                          </button>
+                        ))
+                      ) : (
+                        [5, 10, 15, 20, 25, 30, 40, 50].map((val) => (
+                          <button
+                            key={val}
+                            type="button"
+                            onClick={() => setBulkPriceAmount(val)}
+                            className={`text-[11px] font-bold font-mono px-2.5 py-1 rounded-lg border transition-all cursor-pointer ${
+                              bulkPriceAmount === val
+                                ? 'bg-amber-600 text-white border-amber-600 shadow-sm'
+                                : 'bg-gray-50 hover:bg-amber-50 text-charcoal border-gray-200'
+                            }`}
+                          >
+                            {val}%
+                          </button>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Right Form: Scope & Advanced Smart Rules (5 cols) */}
+                <div className="lg:col-span-5 bg-white p-5 rounded-3xl border border-gray-200 shadow-sm space-y-5 flex flex-col justify-between">
+                  <div className="space-y-4">
+                    <div className="border-b border-gray-100 pb-3">
+                      <h4 className="font-extrabold text-sm sm:text-base text-charcoal flex items-center gap-2">
+                        <span className="w-6 h-6 rounded-full bg-amber-500 text-white text-xs flex items-center justify-center font-bold">3</span>
+                        <span>نطاق التطبيق والخيارات الذكية:</span>
+                      </h4>
+                    </div>
+
+                    {/* Scope Selector */}
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-black text-charcoal block">نطاق التعديل للمنتج:</label>
+                      <select
+                        value={bulkPriceScope}
+                        onChange={(e) => setBulkPriceScope(e.target.value as any)}
+                        className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3.5 py-2.5 text-xs font-bold text-charcoal focus:bg-white focus:ring-2 focus:ring-amber-500 focus:outline-none cursor-pointer text-right"
+                      >
+                        <option value="all">🌟 السعر الأساسي + جميع المقاسات المتعددة (الكل)</option>
+                        <option value="sizes_only">📏 جميع مقاسات المنتج فقط (بدون السعر الأساسي)</option>
+                        <option value="base_only">🏷️ السعر الأساسي المعروض للمنتج فقط</option>
+                      </select>
+                    </div>
+
+                    {/* Smart Checkboxes */}
+                    <div className="space-y-2.5 bg-amber-50/50 p-3.5 rounded-2xl border border-amber-100">
+                      <label className="flex items-center gap-2.5 justify-end cursor-pointer group select-none">
+                        <span className="text-xs font-bold text-amber-950 group-hover:text-amber-800">
+                          🔄 تحديث السعر القديم (Original Price) تلقائياً لعرض الخصم
+                        </span>
+                        <input
+                          type="checkbox"
+                          checked={bulkPriceUpdateOldPrice}
+                          onChange={(e) => setBulkPriceUpdateOldPrice(e.target.checked)}
+                          className="rounded text-amber-600 focus:ring-amber-500 cursor-pointer w-4 h-4 shrink-0 accent-amber-600"
+                        />
+                      </label>
+
+                      <label className="flex items-center gap-2.5 justify-end cursor-pointer group select-none">
+                        <span className="text-xs font-bold text-amber-950 group-hover:text-amber-800">
+                          🔢 تقريب النتيجة لأقرب ٥٠ ج.م (لضمان أسعار تجارية أنيقة)
+                        </span>
+                        <input
+                          type="checkbox"
+                          checked={bulkPriceRoundTo50}
+                          onChange={(e) => setBulkPriceRoundTo50(e.target.checked)}
+                          className="rounded text-amber-600 focus:ring-amber-500 cursor-pointer w-4 h-4 shrink-0 accent-amber-600"
+                        />
+                      </label>
+                    </div>
+                  </div>
+
+                  {/* Summary Banner & Trigger Button */}
+                  <div className="pt-2">
+                    <button
+                      type="button"
+                      disabled={getProductsForBulkPricing.length === 0 || bulkPreviewItems.length === 0}
+                      onClick={() => setShowBulkPriceConfirmModal(true)}
+                      className="w-full bg-gradient-to-r from-amber-600 to-amber-700 hover:from-amber-700 hover:to-amber-800 disabled:opacity-50 text-white font-black text-xs sm:text-sm py-3.5 px-4 rounded-2xl shadow-xl shadow-amber-700/25 transition-all active:scale-98 flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <Sparkles className="w-4 h-4 text-amber-200 animate-spin" />
+                      <span>
+                        تطبيق التعديل على {bulkPreviewItems.length} مقاس وسعر الآن 🚀
+                      </span>
+                    </button>
+                  </div>
+                </div>
+
+              </div>
+
+              {/* Step 4: Live Preview Table (معاينة حية وفورية قبل التثبيت) */}
+              <div className="bg-white rounded-3xl border border-gray-200 shadow-sm overflow-hidden space-y-4 p-5">
+                <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 border-b border-gray-100 pb-3">
+                  <div>
+                    <h4 className="font-extrabold text-sm sm:text-base text-charcoal flex items-center gap-2">
+                      <Eye className="w-5 h-5 text-amber-600" />
+                      <span>معاينة حية لنتائج التعديل قبل الحفظ ({bulkPreviewItems.length} سعر):</span>
+                    </h4>
+                    <p className="text-xs text-muted-gray mt-0.5">
+                      جدول يوضح الأسعار الحالية والأسعار الجديدة المحسوبة فورياً للتأكد قبل التنفيذ.
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] font-extrabold text-emerald-800 bg-emerald-50 px-3 py-1 rounded-xl border border-emerald-200">
+                      العملية: {bulkPriceOperation === 'increase' ? '➕ زيادة' : bulkPriceOperation === 'decrease' ? '➖ تخفيض' : '🏷️ ضبط'} {bulkPriceAmount.toLocaleString('ar-EG')} {bulkPriceType === 'fixed' ? 'ج.م' : '%'}
+                    </span>
+                  </div>
+                </div>
+
+                {bulkPreviewItems.length === 0 ? (
+                  <div className="p-8 text-center text-muted-gray space-y-2">
+                    <AlertCircle className="w-10 h-10 mx-auto text-amber-400" />
+                    <p className="font-bold text-charcoal text-sm">لا توجد منتجات مطابقة للصنف أو البحث الحالي</p>
+                    <p className="text-xs">يرجى اختيار صنف آخر أو مسح كلمة البحث لمعاينة الأسعار.</p>
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto max-h-96 overflow-y-auto">
+                    <table className="w-full text-xs text-right border-collapse">
+                      <thead className="bg-gray-50 border-b border-gray-200 text-charcoal font-black sticky top-0 z-10">
+                        <tr>
+                          <th className="p-3">#</th>
+                          <th className="p-3">اسم المنتج</th>
+                          <th className="p-3">القسم</th>
+                          <th className="p-3">نوع السعر / المقاس</th>
+                          <th className="p-3 text-center">السعر الحالي</th>
+                          <th className="p-3 text-center">السعر الجديد المقترح</th>
+                          <th className="p-3 text-center">الفارق</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-100">
+                        {bulkPreviewItems.map((item, idx) => (
+                          <tr key={`${item.productId}-${item.type}-${item.sizeName || 'base'}`} className="hover:bg-amber-50/40 transition-colors">
+                            <td className="p-3 font-mono text-muted-gray font-bold">{idx + 1}</td>
+                            <td className="p-3 font-bold text-charcoal">{item.productName}</td>
+                            <td className="p-3">
+                              <span className="bg-gray-100 text-gray-700 px-2 py-0.5 rounded text-[10px] font-bold">
+                                {getCategoryArabicName(item.category)}
+                              </span>
+                            </td>
+                            <td className="p-3 font-medium">
+                              {item.type === 'base' ? (
+                                <span className="text-primary font-bold">🏷️ السعر الأساسي المعروض</span>
+                              ) : (
+                                <span className="text-emerald-700 font-bold font-mono">📏 مقاس: {item.sizeName}</span>
+                              )}
+                            </td>
+                            <td className="p-3 text-center font-mono font-bold text-gray-500">
+                              {item.oldPrice.toLocaleString('ar-EG')} ج.م
+                            </td>
+                            <td className="p-3 text-center font-mono font-black text-amber-900 bg-amber-50/50 rounded-lg">
+                              {item.newPrice.toLocaleString('ar-EG')} ج.م
+                            </td>
+                            <td className="p-3 text-center font-mono font-black">
+                              {item.diff > 0 ? (
+                                <span className="text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded text-[11px]">
+                                  +{item.diff.toLocaleString('ar-EG')} ج.م
+                                </span>
+                              ) : item.diff < 0 ? (
+                                <span className="text-red-600 bg-red-50 px-2 py-0.5 rounded text-[11px]">
+                                  {item.diff.toLocaleString('ar-EG')} ج.م
+                                </span>
+                              ) : (
+                                <span className="text-gray-400">بدون تغيير</span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+              {/* Confirmation Security Modal */}
+              {showBulkPriceConfirmModal && (
+                <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+                  <div className="bg-white rounded-3xl w-full max-w-lg shadow-2xl overflow-hidden animate-in fade-in zoom-in duration-200 text-right border-4 border-amber-500">
+                    <div className="bg-amber-500 p-5 text-white flex justify-between items-center">
+                      <div className="flex items-center gap-2">
+                        <AlertTriangle className="w-6 h-6 text-slate-950 animate-bounce" />
+                        <h3 className="font-black text-base sm:text-lg text-slate-950">تأكيد التعديل الجماعي للأسعار</h3>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowBulkPriceConfirmModal(false)}
+                        className="text-slate-950 hover:text-black p-1 rounded-lg cursor-pointer"
+                      >
+                        <X className="w-5 h-5" />
+                      </button>
+                    </div>
+
+                    <div className="p-6 space-y-4">
+                      <div className="bg-amber-50 p-4 rounded-2xl border border-amber-200 text-xs space-y-2 text-amber-950 font-bold">
+                        <p className="text-sm">⚠️ أنت على وشك تنفيذ التعديل التالي على المتجر وقاعدة البيانات:</p>
+                        <ul className="list-disc list-inside space-y-1 font-medium text-amber-900">
+                          <li>الصنف: <strong>{bulkPriceCategory}</strong></li>
+                          <li>نوع التعديل: <strong>{bulkPriceOperation === 'increase' ? 'زيادة' : bulkPriceOperation === 'decrease' ? 'تخفيض' : 'تعيين'} بمقدار ({bulkPriceAmount} {bulkPriceType === 'fixed' ? 'ج.م' : '%'})</strong></li>
+                          <li>عدد المنتجات المتأثرة: <strong>{getProductsForBulkPricing.length} منتج</strong></li>
+                          <li>إجمالي المقاسات والأسعار المحدثة: <strong>{bulkPreviewItems.length} مقاس وسعر</strong></li>
+                        </ul>
+                      </div>
+
+                      <p className="text-xs text-gray-600 leading-relaxed">
+                        سيتم حفظ التغييرات ومزامنتها لحظياً مع ذاكرة المتجر وقاعدة بيانات Supabase، وستظهر الأسعار الجديدة لجميع المشترين فوراً.
+                      </p>
+
+                      <div className="flex items-center justify-end gap-3 pt-2">
+                        <button
+                          type="button"
+                          disabled={isApplyingBulkPrice}
+                          onClick={() => setShowBulkPriceConfirmModal(false)}
+                          className="px-4 py-2.5 rounded-xl border border-gray-200 text-xs font-bold text-charcoal hover:bg-gray-50 transition-all cursor-pointer"
+                        >
+                          إلغاء التراجع
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={isApplyingBulkPrice}
+                          onClick={handleExecuteBulkPriceAdjustment}
+                          className="bg-amber-500 hover:bg-amber-600 text-slate-950 font-black px-6 py-2.5 rounded-xl text-xs sm:text-sm shadow-lg shadow-amber-500/30 transition-all active:scale-95 flex items-center gap-2 cursor-pointer"
+                        >
+                          {isApplyingBulkPrice ? (
+                            <>
+                              <RefreshCw className="w-4 h-4 animate-spin" />
+                              <span>جاري الحفظ والمزامنة...</span>
+                            </>
+                          ) : (
+                            <>
+                              <Check className="w-4 h-4" />
+                              <span>نعم، تأكيد وتطبيق التعديل الآن 🚀</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
               )}
 
             </div>
@@ -8353,8 +9349,7 @@ ${itemsText}
             </div>
           </div>
         )}
-
-      </div>
+      </main>
     </div>
   );
 }
