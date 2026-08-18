@@ -337,12 +337,13 @@ export default function SleepQuiz({ onAddToCart, onOpenDetails, products = [] }:
                   </p>
 
                   <div className="flex items-center gap-3 justify-end pt-2">
-                    {recommendedProduct.oldPrice && (
+                    {Boolean(recommendedProduct.oldPrice && recommendedProduct.oldPrice > recommendedProduct.price) && (
                       <span className="text-xs sm:text-sm text-gray-400 line-through">
                         {recommendedProduct.oldPrice.toLocaleString('ar-EG')} جنيه
                       </span>
                     )}
                     <span className="text-lg sm:text-2xl font-black text-primary">
+
                       {recommendedProduct.price.toLocaleString('ar-EG')} <span className="text-xs font-normal text-muted-gray">جنيه مصري</span>
                     </span>
                   </div>

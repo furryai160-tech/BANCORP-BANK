@@ -165,12 +165,13 @@ export default function ProductCard({
             <span className="text-primary font-bold text-base sm:text-lg">
               {product.price.toLocaleString('ar-EG')} جنيه
             </span>
-            {product.oldPrice && (
+            {Boolean(product.oldPrice && product.oldPrice > product.price) && (
               <span className="text-gray-400 text-xs sm:text-sm line-through decoration-status-discount decoration-1">
                 {product.oldPrice.toLocaleString('ar-EG')} جنيه
               </span>
             )}
           </div>
+
 
           {/* Add to Cart Button */}
           <button

@@ -67,41 +67,47 @@ export function calculateShippingCost(
 
 export function getProductAvailableSizes(product: Product): { size: string; price: number; oldPrice?: number }[] {
   if (product.sizes && product.sizes.length > 0) {
-    return product.sizes;
+    return product.sizes.map(s => ({
+      ...s,
+      oldPrice: (s.oldPrice && s.oldPrice > s.price) ? s.oldPrice : undefined
+    }));
   }
 
   const cat = product.category;
   const name = (product.name || '').toLowerCase();
+  const hasDiscount = Boolean(product.oldPrice && product.oldPrice > product.price);
+  const baseOld = hasDiscount ? (product.oldPrice as number) : undefined;
 
   if (cat === 'mattresses' || name.includes('مرتبة') || name.includes('مرتبه')) {
     return [
-      { size: '100×195 سم', price: product.price, oldPrice: product.oldPrice },
-      { size: '120×195 سم', price: Math.round(product.price * 1.10), oldPrice: product.oldPrice ? Math.round(product.oldPrice * 1.10) : undefined },
-      { size: '140×195 سم', price: Math.round(product.price * 1.18), oldPrice: product.oldPrice ? Math.round(product.oldPrice * 1.18) : undefined },
-      { size: '160×195 سم', price: Math.round(product.price * 1.25), oldPrice: product.oldPrice ? Math.round(product.oldPrice * 1.25) : undefined },
-      { size: '180×195 سم', price: Math.round(product.price * 1.35), oldPrice: product.oldPrice ? Math.round(product.oldPrice * 1.35) : undefined },
-      { size: '200×200 سم', price: Math.round(product.price * 1.45), oldPrice: product.oldPrice ? Math.round(product.oldPrice * 1.45) : undefined },
+      { size: '100×195 سم', price: product.price, oldPrice: baseOld },
+      { size: '120×195 سم', price: Math.round(product.price * 1.10), oldPrice: baseOld ? Math.round(baseOld * 1.10) : undefined },
+      { size: '140×195 سم', price: Math.round(product.price * 1.18), oldPrice: baseOld ? Math.round(baseOld * 1.18) : undefined },
+      { size: '160×195 سم', price: Math.round(product.price * 1.25), oldPrice: baseOld ? Math.round(baseOld * 1.25) : undefined },
+      { size: '180×195 سم', price: Math.round(product.price * 1.35), oldPrice: baseOld ? Math.round(baseOld * 1.35) : undefined },
+      { size: '200×200 سم', price: Math.round(product.price * 1.45), oldPrice: baseOld ? Math.round(baseOld * 1.45) : undefined },
     ];
   }
 
   if (cat === 'bedding' || name.includes('ملاية') || name.includes('ملايه') || name.includes('لحاف') || name.includes('طقم')) {
     return [
-      { size: 'مقاس سرير فردي (120×200 سم)', price: product.price, oldPrice: product.oldPrice },
-      { size: 'مقاس سرير كوين (160×200 سم)', price: Math.round(product.price * 1.15), oldPrice: product.oldPrice ? Math.round(product.oldPrice * 1.15) : undefined },
-      { size: 'مقاس سرير كينج (180×200 سم)', price: Math.round(product.price * 1.25), oldPrice: product.oldPrice ? Math.round(product.oldPrice * 1.25) : undefined },
-      { size: 'مقاس سوبر كينج (200×220 سم)', price: Math.round(product.price * 1.35), oldPrice: product.oldPrice ? Math.round(product.oldPrice * 1.35) : undefined },
+      { size: 'مقاس سرير فردي (120×200 سم)', price: product.price, oldPrice: baseOld },
+      { size: 'مقاس سرير كوين (160×200 سم)', price: Math.round(product.price * 1.15), oldPrice: baseOld ? Math.round(baseOld * 1.15) : undefined },
+      { size: 'مقاس سرير كينج (180×200 سم)', price: Math.round(product.price * 1.25), oldPrice: baseOld ? Math.round(baseOld * 1.25) : undefined },
+      { size: 'مقاس سوبر كينج (200×220 سم)', price: Math.round(product.price * 1.35), oldPrice: baseOld ? Math.round(baseOld * 1.35) : undefined },
     ];
   }
 
   if (cat === 'pillows' || name.includes('مخدة') || name.includes('مخده') || name.includes('وسادة') || name.includes('وساده') || name.includes('خدادية')) {
     return [
-      { size: 'مقاس قياسي (50×70 سم)', price: product.price, oldPrice: product.oldPrice },
-      { size: 'مقاس فندقي كينج (50×90 سم)', price: Math.round(product.price * 1.20), oldPrice: product.oldPrice ? Math.round(product.oldPrice * 1.20) : undefined },
+      { size: 'مقاس قياسي (50×70 سم)', price: product.price, oldPrice: baseOld },
+      { size: 'مقاس فندقي كينج (50×90 سم)', price: Math.round(product.price * 1.20), oldPrice: baseOld ? Math.round(baseOld * 1.20) : undefined },
     ];
   }
 
   return [];
 }
+
 
 export function calculateCustomSizePrice(
   product: Product,

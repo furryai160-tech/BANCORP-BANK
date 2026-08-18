@@ -369,7 +369,7 @@ export default function ProductDetailsModal({
                     <span className="text-2xl sm:text-3xl font-extrabold text-primary">
                       {activePrice.toLocaleString('ar-EG')} جنيه
                     </span>
-                    {activeOldPrice && (
+                    {Boolean(activeOldPrice && activeOldPrice > activePrice) && (
                       <span className="text-gray-400 text-sm line-through decoration-status-discount">
                         {activeOldPrice.toLocaleString('ar-EG')} جنيه
                       </span>
@@ -463,7 +463,7 @@ export default function ProductDetailsModal({
                                   <span className="text-xs font-black text-primary">
                                     {szObj.price.toLocaleString('ar-EG')} ج.م
                                   </span>
-                                  {szObj.oldPrice && (
+                                  {Boolean(szObj.oldPrice && szObj.oldPrice > szObj.price) && (
                                     <span className="text-[10px] text-gray-400 line-through">
                                       {szObj.oldPrice.toLocaleString('ar-EG')}
                                     </span>

@@ -132,12 +132,13 @@ export default function FavoritesDrawer({
                       <span className="text-xs sm:text-sm font-black text-[#004D95]">
                         {product.price.toLocaleString('ar-EG')} ج.م
                       </span>
-                      {product.oldPrice && (
+                      {Boolean(product.oldPrice && product.oldPrice > product.price) && (
                         <span className="text-[10px] text-gray-400 line-through">
                           {product.oldPrice.toLocaleString('ar-EG')} ج.م
                         </span>
                       )}
                     </div>
+
 
                     <div className="pt-1 flex items-center gap-2">
                       <button
