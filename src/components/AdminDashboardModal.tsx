@@ -2817,96 +2817,100 @@ ${itemsText}
         {/* Categorized Menu Links (Scrollable Sidebar) */}
         <div className="flex-1 overflow-y-auto p-3 space-y-4 scrollbar-thin scrollbar-thumb-slate-800">
           
-          {/* Group 1: التحليلات والمتابعة */}
-          <div className="space-y-1">
-            <span className="text-[10px] font-bold text-slate-400 px-3 uppercase tracking-wider block">
-              التحليلات والمتابعة
-            </span>
+          {/* Group 1: التحليلات والمتابعة (للأدمن والموظفين فقط) */}
+          {!isDesigner && (
+            <div className="space-y-1">
+              <span className="text-[10px] font-bold text-slate-400 px-3 uppercase tracking-wider block">
+                التحليلات والمتابعة
+              </span>
 
-            {(isAdmin || permissions.canManageOrders) && (
-              <button
-                type="button"
-                onClick={() => { setActiveTab('analytics'); setIsMobileSidebarOpen(false); }}
-                className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium transition-all cursor-pointer ${
-                  activeTab === 'analytics'
-                    ? 'bg-[#004D95] text-white shadow-xs font-semibold'
-                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                }`}
-              >
-                <div className="flex items-center gap-2.5">
-                  <TrendingUp className={`w-4 h-4 ${activeTab === 'analytics' ? 'text-white' : 'text-slate-400'}`} />
-                  <span>المبيعات</span>
-                </div>
-              </button>
-            )}
+              {(isAdmin || permissions.canManageOrders) && (
+                <button
+                  type="button"
+                  onClick={() => { setActiveTab('analytics'); setIsMobileSidebarOpen(false); }}
+                  className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium transition-all cursor-pointer ${
+                    activeTab === 'analytics'
+                      ? 'bg-[#004D95] text-white shadow-xs font-semibold'
+                      : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5">
+                    <TrendingUp className={`w-4 h-4 ${activeTab === 'analytics' ? 'text-white' : 'text-slate-400'}`} />
+                    <span>المبيعات</span>
+                  </div>
+                </button>
+              )}
 
-            {(isAdmin || permissions.canManageOrders || permissions.canManageWarranty) && (
-              <button
-                type="button"
-                onClick={() => { setActiveTab('customer_search'); setIsMobileSidebarOpen(false); }}
-                className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium transition-all cursor-pointer ${
-                  activeTab === 'customer_search'
-                    ? 'bg-[#004D95] text-white shadow-xs font-semibold'
-                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                }`}
-              >
-                <div className="flex items-center gap-2.5">
-                  <Search className={`w-4 h-4 ${activeTab === 'customer_search' ? 'text-white' : 'text-slate-400'}`} />
-                  <span>بحث الفواتير والعملاء</span>
-                </div>
-                <span className="bg-slate-800 text-slate-300 text-[10px] font-mono font-bold px-2 py-0.5 rounded-full border border-slate-700">
-                  {orders.length}
-                </span>
-              </button>
-            )}
-          </div>
+              {(isAdmin || permissions.canManageOrders || permissions.canManageWarranty) && (
+                <button
+                  type="button"
+                  onClick={() => { setActiveTab('customer_search'); setIsMobileSidebarOpen(false); }}
+                  className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium transition-all cursor-pointer ${
+                    activeTab === 'customer_search'
+                      ? 'bg-[#004D95] text-white shadow-xs font-semibold'
+                      : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5">
+                    <Search className={`w-4 h-4 ${activeTab === 'customer_search' ? 'text-white' : 'text-slate-400'}`} />
+                    <span>بحث الفواتير والعملاء</span>
+                  </div>
+                  <span className="bg-slate-800 text-slate-300 text-[10px] font-mono font-bold px-2 py-0.5 rounded-full border border-slate-700">
+                    {orders.length}
+                  </span>
+                </button>
+              )}
+            </div>
+          )}
 
-          {/* Group 2: المبيعات والفواتير */}
-          <div className="space-y-1">
-            <span className="text-[10px] font-bold text-slate-400 px-3 uppercase tracking-wider block">
-              المبيعات والفواتير
-            </span>
+          {/* Group 2: المبيعات والفواتير (للأدمن والموظفين فقط) */}
+          {!isDesigner && (
+            <div className="space-y-1">
+              <span className="text-[10px] font-bold text-slate-400 px-3 uppercase tracking-wider block">
+                المبيعات والفواتير
+              </span>
 
-            {(isAdmin || permissions.canManageOrders) && (
-              <button
-                type="button"
-                onClick={() => { setActiveTab('orders'); setIsMobileSidebarOpen(false); }}
-                className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium transition-all cursor-pointer ${
-                  activeTab === 'orders'
-                    ? 'bg-[#004D95] text-white shadow-xs font-semibold'
-                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                }`}
-              >
-                <div className="flex items-center gap-2.5">
-                  <ShoppingBag className={`w-4 h-4 ${activeTab === 'orders' ? 'text-white' : 'text-slate-400'}`} />
-                  <span>الطلبات الواردة</span>
-                </div>
-                <span className="bg-slate-800 text-slate-300 text-[10px] font-mono font-bold px-2 py-0.5 rounded-full border border-slate-700">
-                  {orders.length}
-                </span>
-              </button>
-            )}
+              {(isAdmin || permissions.canManageOrders) && (
+                <button
+                  type="button"
+                  onClick={() => { setActiveTab('orders'); setIsMobileSidebarOpen(false); }}
+                  className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium transition-all cursor-pointer ${
+                    activeTab === 'orders'
+                      ? 'bg-[#004D95] text-white shadow-xs font-semibold'
+                      : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5">
+                    <ShoppingBag className={`w-4 h-4 ${activeTab === 'orders' ? 'text-white' : 'text-slate-400'}`} />
+                    <span>الطلبات الواردة</span>
+                  </div>
+                  <span className="bg-slate-800 text-slate-300 text-[10px] font-mono font-bold px-2 py-0.5 rounded-full border border-slate-700">
+                    {orders.length}
+                  </span>
+                </button>
+              )}
 
-            {(isAdmin || permissions.canManageWarranty) && (
-              <button
-                type="button"
-                onClick={() => { setActiveTab('invoices'); setIsMobileSidebarOpen(false); }}
-                className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium transition-all cursor-pointer ${
-                  activeTab === 'invoices'
-                    ? 'bg-[#004D95] text-white shadow-xs font-semibold'
-                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                }`}
-              >
-                <div className="flex items-center gap-2.5">
-                  <ShieldCheck className={`w-4 h-4 ${activeTab === 'invoices' ? 'text-white' : 'text-slate-400'}`} />
-                  <span>الضمان الرقمي المفعّل</span>
-                </div>
-                <span className="bg-slate-800 text-slate-300 text-[10px] font-mono font-bold px-2 py-0.5 rounded-full border border-slate-700">
-                  {warranties.length}
-                </span>
-              </button>
-            )}
-          </div>
+              {(isAdmin || permissions.canManageWarranty) && (
+                <button
+                  type="button"
+                  onClick={() => { setActiveTab('invoices'); setIsMobileSidebarOpen(false); }}
+                  className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium transition-all cursor-pointer ${
+                    activeTab === 'invoices'
+                      ? 'bg-[#004D95] text-white shadow-xs font-semibold'
+                      : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5">
+                    <ShieldCheck className={`w-4 h-4 ${activeTab === 'invoices' ? 'text-white' : 'text-slate-400'}`} />
+                    <span>الضمان الرقمي المفعّل</span>
+                  </div>
+                  <span className="bg-slate-800 text-slate-300 text-[10px] font-mono font-bold px-2 py-0.5 rounded-full border border-slate-700">
+                    {warranties.length}
+                  </span>
+                </button>
+              )}
+            </div>
+          )}
 
           {/* Group 3: المنتجات والكتالوج */}
           <div className="space-y-1">
@@ -2914,7 +2918,7 @@ ${itemsText}
               الكتالوج والمخزون
             </span>
 
-            {(isAdmin || permissions.canManageProducts) && (
+            {!isDesigner && (isAdmin || permissions.canManageProducts) && (
               <button
                 type="button"
                 onClick={() => { setActiveTab('products'); setIsMobileSidebarOpen(false); }}
@@ -2934,7 +2938,7 @@ ${itemsText}
               </button>
             )}
 
-            {(isAdmin || permissions.canManageProducts) && (
+            {!isDesigner && (isAdmin || permissions.canManageProducts) && (
               <button
                 type="button"
                 onClick={() => { setActiveTab('bulk_pricing'); setIsMobileSidebarOpen(false); }}
@@ -2973,12 +2977,37 @@ ${itemsText}
           </div>
 
           {/* Group 4: التسويق والمتجر */}
+          {/* Dedicated Designer Primary Section (قسم المصمم الثابت) */}
+          {isDesigner && (
+            <div className="space-y-1">
+              <span className="text-[10px] font-bold text-amber-400 px-3 uppercase tracking-wider block">
+                🎨 تصميم وهوية المتجر
+              </span>
+
+              <button
+                type="button"
+                onClick={() => { setActiveTab('designer_phrases'); setIsMobileSidebarOpen(false); }}
+                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-medium transition-all cursor-pointer ${
+                  activeTab === 'designer_phrases'
+                    ? 'bg-[#004D95] text-white shadow-xs font-semibold'
+                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  <Settings className={`w-4 h-4 ${activeTab === 'designer_phrases' ? 'text-amber-400' : 'text-slate-400'}`} />
+                  <span>إدارة وتعديل نصوص وعبارات الموقع</span>
+                </div>
+              </button>
+            </div>
+          )}
+
+          {/* Group 4: التسويق والمتجر */}
           <div className="space-y-1">
             <span className="text-[10px] font-bold text-slate-400 px-3 uppercase tracking-wider block">
               التسويق وإعدادات المتجر
             </span>
 
-            {(isAdmin || permissions.canManageCoupons) && (
+            {(isAdmin || isDesigner || permissions.canManageCoupons) && (
               <button
                 type="button"
                 onClick={() => { setActiveTab('coupons'); setIsMobileSidebarOpen(false); }}
@@ -2998,7 +3027,7 @@ ${itemsText}
               </button>
             )}
 
-            {(isAdmin || permissions.canManagePhrases || permissions.canManageProducts) && (
+            {(isAdmin || isDesigner || permissions.canManagePhrases || permissions.canManageProducts) && (
               <button
                 type="button"
                 onClick={() => { setActiveTab('reviews'); setIsMobileSidebarOpen(false); }}
@@ -3018,7 +3047,7 @@ ${itemsText}
               </button>
             )}
 
-            {isAdmin && (
+            {!isDesigner && isAdmin && (
               <button
                 type="button"
                 onClick={() => { setActiveTab('shipping'); setIsMobileSidebarOpen(false); }}
@@ -3035,7 +3064,7 @@ ${itemsText}
               </button>
             )}
 
-            {isAdmin && (
+            {!isDesigner && isAdmin && (
               <button
                 type="button"
                 onClick={() => { setActiveTab('custom_sizes'); setIsMobileSidebarOpen(false); }}
@@ -3057,7 +3086,7 @@ ${itemsText}
               </button>
             )}
 
-            {(isAdmin || permissions.canManagePhrases) && (
+            {!isDesigner && (isAdmin || permissions.canManagePhrases) && (
               <button
                 type="button"
                 onClick={() => { setActiveTab('designer_phrases'); setIsMobileSidebarOpen(false); }}
@@ -3081,7 +3110,7 @@ ${itemsText}
               الحسابات والأمان
             </span>
 
-            {isAdmin && (
+            {!isDesigner && isAdmin && (
               <button
                 type="button"
                 onClick={() => { setActiveTab('gemini_key'); setIsMobileSidebarOpen(false); }}
@@ -3098,7 +3127,7 @@ ${itemsText}
               </button>
             )}
 
-            {isAdmin && (
+            {!isDesigner && isAdmin && (
               <button
                 type="button"
                 onClick={() => { setActiveTab('telegram'); setIsMobileSidebarOpen(false); }}
@@ -3120,7 +3149,7 @@ ${itemsText}
               </button>
             )}
 
-            {(isAdmin || permissions.canManageUsers) && (
+            {(isAdmin || isDesigner || permissions.canManageUsers) && (
               <button
                 type="button"
                 onClick={() => { setActiveTab('users'); setIsMobileSidebarOpen(false); }}
@@ -3137,7 +3166,7 @@ ${itemsText}
               </button>
             )}
 
-            {isAdmin && (
+            {!isDesigner && isAdmin && (
               <button
                 type="button"
                 onClick={() => { setActiveTab('security'); setIsMobileSidebarOpen(false); }}
