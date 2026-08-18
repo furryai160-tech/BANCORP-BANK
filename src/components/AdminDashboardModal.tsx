@@ -3395,20 +3395,20 @@ ${itemsText}
                   </div>
                 </div>
 
-                {/* 5. Real Online Profits Card (أرباح الأونلاين الحقيقية) */}
+                {/* 5. Real Online Profits Card (أرباح الأونلاين) */}
                 <div className="bg-gradient-to-br from-emerald-50 to-teal-50/80 p-4 rounded-2xl border-2 border-teal-300 shadow-sm flex flex-col justify-between hover:border-teal-500 hover:shadow-md transition-all relative overflow-hidden">
                   <div className="flex justify-between items-start">
                     <span className="p-2 bg-teal-600 text-white rounded-xl shadow-xs">
                       <CreditCard className="w-5 h-5" />
                     </span>
                     <span className="text-[10px] font-black text-teal-900 bg-teal-100/90 px-2 py-0.5 rounded-full border border-teal-200">
-                      💳 أونلاين حقيقي
+                      💳 أونلاين
                     </span>
                   </div>
                   <div className="mt-3">
                     <p className="text-lg sm:text-xl font-black text-teal-900 font-mono">{onlineRealProfit.toLocaleString('ar-EG')} <span className="text-xs font-sans font-bold text-teal-700">ج.م</span></p>
                     <p className="text-[10px] font-extrabold text-teal-700 mt-1 flex items-center gap-1">
-                      <span>💎 أرباح الأون لاين الحقيقية</span>
+                      <span>💎 أرباح الأونلاين</span>
                     </p>
                   </div>
                 </div>
@@ -3436,7 +3436,7 @@ ${itemsText}
                       <Percent className="w-5 h-5" />
                     </span>
                     <span className="text-[10px] font-black text-purple-800 bg-purple-50 px-2 py-0.5 rounded-full">
-                      صافي مؤكد
+                      صافي المبيعات
                     </span>
                   </div>
                   <div className="mt-3">
@@ -3457,10 +3457,10 @@ ${itemsText}
                     </div>
                     <div>
                       <h4 className="font-black text-sm sm:text-base text-white flex items-center gap-2">
-                        <span>💎 أرباح الأونلاين الحقيقية المسددة فعلياً (Confirmed Paid Profits)</span>
+                        <span>💎 أرباح الأونلاين المسددة في فواتيرك</span>
                       </h4>
                       <p className="text-xs text-teal-200/80 mt-0.5">
-                        الأموال المسددة فعلياً في حساب فواتيرك مع إمكانية المطابقة الدقيقة وتحديد الطلبات التجريبية.
+                        الأموال المسددة في حساب فواتيرك مع إمكانية المزامنة الدقيقة واستبعاد الطلبات التجريبية.
                       </p>
                     </div>
                   </div>
@@ -3486,12 +3486,12 @@ ${itemsText}
 
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
                   <div className="bg-white/10 backdrop-blur-xs p-3 rounded-xl border border-white/10">
-                    <span className="text-[11px] text-teal-200 block font-bold">💰 صافي الأرباح المسددة بجد:</span>
+                    <span className="text-[11px] text-teal-200 block font-bold">💰 صافي أرباح الأونلاين:</span>
                     <p className="text-lg sm:text-xl font-black text-emerald-300 font-mono mt-1">
                       {paidOnlineRealProfit.toLocaleString('ar-EG')} <span className="text-xs text-teal-100 font-sans">ج.م</span>
                     </p>
                     <span className="text-[10px] text-teal-300/80 block mt-0.5">
-                      {fawaterkLiveStats ? `متصل مع ${fawaterkLiveStats.vendorKey} ✅` : 'مسدد ومؤكد في فواتيرك'}
+                      {fawaterkLiveStats ? `متصل مع ${fawaterkLiveStats.vendorKey} ✅` : 'مسدد في فواتيرك'}
                     </span>
                   </div>
 
