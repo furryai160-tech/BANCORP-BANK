@@ -4259,21 +4259,23 @@ ${itemsText}
                             </div>
 
                             <div className="flex items-center gap-1.5">
-                              <span className="text-xs font-black text-gray-700">حالة الدفع:</span>
-                              <select
-                                value={order.paymentStatus || (order.paymentMethod === 'fawaiterk' ? 'pending_payment' : 'cod')}
-                                onChange={(e) => {
-                                  const newPaymentStatus = e.target.value;
-                                  setOrders(prev => prev.map(item => item.id === order.id ? { ...item, paymentStatus: newPaymentStatus } : item));
-                                  updateOrderPaymentStatusInSupabase(order.id, newPaymentStatus);
-                                  triggerToast(`تم تحديث حالة دفع الفاتورة #${order.id} بنجاح!`);
-                                }}
-                                className="text-xs font-bold px-3 py-1.5 rounded-xl border border-gray-300 bg-white focus:outline-none cursor-pointer"
-                              >
-                                <option value="paid">💳 مسدد بالكامل (Paid)</option>
-                                <option value="pending_payment">⏳ بانتظار السداد (Pending)</option>
-                                <option value="cod">💵 دفع عند الاستلام (COD)</option>
-                              </select>
+                              <span className="text-xs font-black text-gray-700">طريقة وحالة الدفع (من السيستم):</span>
+                              {order.paymentStatus === 'paid' ? (
+                                <span className="text-xs font-black px-3 py-1.5 rounded-xl border flex items-center gap-1 bg-emerald-50 text-emerald-800 border-emerald-300 shadow-xs">
+                                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                                  <span>💳 مسدد أونلاين بالكامل (فواتيرك) ✅</span>
+                                </span>
+                              ) : order.paymentMethod === 'fawaiterk' ? (
+                                <span className="text-xs font-black px-3 py-1.5 rounded-xl border flex items-center gap-1 bg-amber-50 text-amber-900 border-amber-300 shadow-xs">
+                                  <AlertCircle className="w-3.5 h-3.5 text-amber-600" />
+                                  <span>💳 بانتظار إتمام الدفع أونلاين ⏳</span>
+                                </span>
+                              ) : (
+                                <span className="text-xs font-black px-3 py-1.5 rounded-xl border flex items-center gap-1 bg-blue-50 text-blue-900 border-blue-300 shadow-xs">
+                                  <Coins className="w-3.5 h-3.5 text-blue-600" />
+                                  <span>💵 الدفع عند الاستلام (كاش)</span>
+                                </span>
+                              )}
                             </div>
                           </div>
 
