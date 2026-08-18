@@ -1199,9 +1199,13 @@ export default function App() {
       case 'reviews':
         return (
           <div key="sec-reviews" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 w-full">
-            <CustomerReviews reviews={reviews.length > 0 ? reviews : INITIAL_REVIEWS} />
+            <CustomerReviews 
+              reviews={reviews.length > 0 ? reviews : INITIAL_REVIEWS} 
+              onAddReview={handleUpdateReviews}
+            />
           </div>
         );
+
       case 'iso_banner':
         return (
           <React.Fragment key="sec-iso">
