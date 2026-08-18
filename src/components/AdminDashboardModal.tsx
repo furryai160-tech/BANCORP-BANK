@@ -6,13 +6,15 @@ import {
   TrendingUp, Coins, Percent, Map, Settings, Star, FileSpreadsheet, UploadCloud,
   Check, AlertTriangle, QrCode, Printer, Lock, Unlock, KeyRound, Receipt, FileText, ShieldCheck, Truck, MapPin, Sparkles, Bot, ShieldAlert, Award,
   Users, UserPlus, Smartphone, MessageSquare, Copy, ExternalLink, Calendar, CreditCard, Filter, ArrowUpDown, User, Tag, Layers,
-  Menu, Store, LayoutDashboard, ChevronRight, ChevronLeft, LogOut, Globe, Home, Ruler, Sliders
+  Menu, Store, LayoutDashboard, ChevronRight, ChevronLeft, LogOut, Globe, Home, Ruler, Sliders,
+  Sun, Moon
 } from 'lucide-react';
 import { Product, Order, Coupon, WarrantyRequest, ShippingConfig, StaffPermissions, CustomSizePricingConfig, CustomSizeRequest } from '../types';
 import { CATEGORIES, GOVERNORATES, DEFAULT_SHIPPING_CONFIG, DEFAULT_CUSTOM_SIZE_CONFIG, calculateCustomSizePrice } from '../data';
 import { getOrdersFromDatabase, getWarrantiesFromDatabase, subscribeToOrders, subscribeToWarranties, updateOrderStatusInSupabase, updateOrderPaymentStatusInSupabase, syncSitePhrasesToSupabase, syncUsersToSupabase, subscribeToUsers, saveUserProfileToSupabase, syncSecurityCredentialsToSupabase, fetchSecurityCredentialsFromSupabase, getCurrentUserSync, deleteWarrantyFromDatabase, saveWarrantyToDatabase, normalizeWarranty, syncTelegramSettingsToSupabase, fetchTelegramSettingsFromSupabase, syncWarrantiesFromOrders, syncProductsToSupabase, syncCustomSizeConfigToSupabase, fetchCustomSizeRequestsFromSupabase, setStoreData } from '../lib/supabase';
 import { saveProductsToCache } from '../lib/cache';
 import { sendTelegramTestMessage, TelegramRecipient, DEFAULT_TELEGRAM_TOKEN } from '../lib/telegram';
+import { fetchFawaterkLiveStats, FawaterkLiveReport, checkFawaterkInvoiceStatus } from '../lib/fawaterk';
 import * as XLSX from 'xlsx';
 import QRCode from 'qrcode';
 
@@ -138,6 +140,257 @@ function matchCategory(catStr: string): 'mattresses' | 'pillows' | 'bedding' | '
   return 'best-sellers';
 }
 
+// ==========================================
+// UNIVERSAL SMART PRODUCT FILE PARSER (EXCEL, CSV, JSON)
+// ==========================================
+const PRODUCT_IMPORT_SYNONYMS = {
+  name: ['اسم', 'صنف', 'عنوان', 'موديل', 'منتج', 'name', 'product', 'item', 'title', 'model', 'designation', 'libelle', 'nom', 'الاسم', 'اسم المنتج', 'اسم الصنف', 'الصنف'],
+  price: ['سعر', 'السعر', 'سعر البيع', 'الحالي', 'قيمة', 'مبلغ', 'price', 'sale', 'unitprice', 'cost', 'amount', 'rate', 'egp', 'le', 'جنيه', 'ج.م'],
+  oldPrice: ['قديم', 'سابق', 'قبل', 'اساسي', 'القديم', 'السعر القديم', 'قبل الخصم', 'السعر قبل الخصم', 'old', 'previous', 'original', 'regular', 'before', 'msrp', 'list', 'was'],
+  category: ['قسم', 'القسم', 'فئة', 'تصنيف', 'نوع', 'المجموعة', 'category', 'cat', 'type', 'section', 'group', 'dept', 'department', 'classification'],
+  sizes: ['مقاس', 'مقاسات', 'ابعاد', 'أبعاد', 'المقاسات', 'المقاسات والأسعار', 'المقاسات والاسعار', 'الاحجام', 'المقاس', 'size', 'sizes', 'dimension', 'dimensions', 'variant', 'variants', 'options'],
+  image: ['صورة', 'صوره', 'رابط', 'لينك', 'الصورة', 'رابط الصورة', 'image', 'img', 'photo', 'picture', 'url', 'link', 'media', 'thumbnail'],
+  description: ['وصف', 'تفاصيل', 'شرح', 'مواصفات', 'نبذة', 'الوصف', 'ملاحظات', 'desc', 'description', 'detail', 'details', 'spec', 'specs', 'feature', 'features', 'about', 'notes'],
+  warranty: ['ضمان', 'الضمان', 'مدة الضمان', 'فترة الضمان', 'warranty', 'guarantee', 'period'],
+  serial: ['سيريال', 'كود', 'باركود', 'تسلسلي', 'رمز', 'الرقم التسلسلي', 'كود المنتج', 'sku', 'serial', 'sn', 'barcode', 'code', 'ref', 'itemcode', 'id'],
+  tag: ['وسم', 'شارة', 'علامة', 'مميز', 'tag', 'badge', 'label', 'status', 'ribbon']
+};
+
+function cleanColumnKey(str: string): string {
+  return String(str || '').toLowerCase().replace(/[\s_\-\.\:\(\)\[\]\/\\#\*\+\؟\?]/g, '').trim();
+}
+
+function findMatchingKey(row: Record<string, any>, synonyms: string[]): string | undefined {
+  const rowKeys = Object.keys(row);
+  for (const syn of synonyms) {
+    const cleanSyn = cleanColumnKey(syn);
+    for (const k of rowKeys) {
+      const cleanK = cleanColumnKey(k);
+      if (cleanK === cleanSyn || cleanK.includes(cleanSyn) || cleanSyn.includes(cleanK)) {
+        if (row[k] !== null && row[k] !== undefined && String(row[k]).trim() !== '') {
+          return k;
+        }
+      }
+    }
+  }
+  return undefined;
+}
+
+function findUrlInObject(obj: Record<string, any>): string | undefined {
+  for (const k of Object.keys(obj)) {
+    const val = String(obj[k] || '').trim();
+    if (val.startsWith('http://') || val.startsWith('https://') || val.startsWith('//') || val.startsWith('data:image/')) {
+      return val;
+    }
+  }
+  return undefined;
+}
+
+function smartParseProductDataset(rawData: any[], excelTargetCategory: string = 'auto'): Product[] {
+  if (!Array.isArray(rawData) || rawData.length === 0) return [];
+
+  // Intermediate product aggregator (grouped by normalized name to combine multi-row variations)
+  const productMap = new Map<string, {
+    baseProduct: Partial<Product>;
+    detectedSizes: { size: string; price: number; oldPrice?: number }[];
+  }>();
+
+  for (let idx = 0; idx < rawData.length; idx++) {
+    const row = rawData[idx];
+    if (!row || typeof row !== 'object') continue;
+
+    // 1. Detect Name
+    const nameKey = findMatchingKey(row, PRODUCT_IMPORT_SYNONYMS.name);
+    let name = nameKey ? String(row[nameKey]).trim() : '';
+
+    // If name is still empty, look for the first non-numeric string column
+    if (!name) {
+      for (const k of Object.keys(row)) {
+        const val = String(row[k] || '').trim();
+        if (val && val.length >= 3 && !val.startsWith('http') && isNaN(Number(val))) {
+          name = val;
+          break;
+        }
+      }
+    }
+
+    if (!name) continue; // Skip completely empty rows without any identifiable name
+
+    // 2. Detect Prices
+    const priceKey = findMatchingKey(row, PRODUCT_IMPORT_SYNONYMS.price);
+    let price = priceKey ? parseArabicNumber(row[priceKey]) : 0;
+
+    const oldPriceKey = findMatchingKey(row, PRODUCT_IMPORT_SYNONYMS.oldPrice);
+    let oldPrice = oldPriceKey ? parseArabicNumber(row[oldPriceKey]) : undefined;
+    if (oldPrice && oldPrice <= price) oldPrice = undefined;
+
+    // 3. Detect Sizes
+    const sizesKey = findMatchingKey(row, PRODUCT_IMPORT_SYNONYMS.sizes);
+    const sizesRaw = sizesKey ? String(row[sizesKey]).trim() : '';
+    let parsedSizes = parseSizesAndPrices(sizesRaw);
+
+    // If sizes string didn't have colon-prices, but row has a price and a single size name:
+    if (parsedSizes.length === 0 && sizesRaw) {
+      const rawTokens = sizesRaw.split(/[,;|،]/).map(s => s.trim()).filter(Boolean);
+      if (rawTokens.length > 1) {
+        parsedSizes = rawTokens.map(tok => ({
+          size: tok,
+          price: price || 1000,
+          oldPrice: oldPrice
+        }));
+      } else if (rawTokens.length === 1) {
+        parsedSizes = [{
+          size: rawTokens[0],
+          price: price || 1000,
+          oldPrice: oldPrice
+        }];
+      }
+    }
+
+    // If still no price found, check if parsed sizes have prices
+    if (!price && parsedSizes.length > 0) {
+      price = parsedSizes[0].price;
+    }
+    if (!price) {
+      for (const k of Object.keys(row)) {
+        const num = parseArabicNumber(row[k]);
+        if (num >= 50 && num <= 500000) {
+          price = num;
+          break;
+        }
+      }
+      if (!price) price = 1000; // Safe fallback
+    }
+
+    // 4. Detect Category and Sub-tag
+    const categoryKey = findMatchingKey(row, PRODUCT_IMPORT_SYNONYMS.category);
+    const categoryRaw = categoryKey ? String(row[categoryKey]).trim() : '';
+    
+    let category: Product['category'] = 'mattresses';
+    let detectedTag: string | undefined = undefined;
+
+    if (excelTargetCategory === 'mattresses_pocket') {
+      category = 'mattresses';
+      detectedTag = 'سوست منفصلة';
+    } else if (excelTargetCategory === 'mattresses_connected') {
+      category = 'mattresses';
+      detectedTag = 'سوست متصلة';
+    } else if (excelTargetCategory === 'mattresses_medical') {
+      category = 'mattresses';
+      detectedTag = 'مرتبة طبية';
+    } else if (excelTargetCategory === 'pillows') {
+      category = 'pillows';
+    } else if (excelTargetCategory === 'bedding') {
+      category = 'bedding';
+    } else if (excelTargetCategory === 'best-sellers') {
+      category = 'best-sellers';
+    } else if (excelTargetCategory === 'mattresses') {
+      category = 'mattresses';
+    } else {
+      // Auto detection
+      category = matchCategory(`${name} ${categoryRaw} ${String(row['description'] || '')}`);
+      const combinedText = `${name} ${categoryRaw} ${String(row['description'] || '')}`.toLowerCase();
+      if (category === 'mattresses') {
+        if (combinedText.includes('منفصل') || combinedText.includes('pocket')) {
+          detectedTag = 'سوست منفصلة';
+        } else if (combinedText.includes('متصل') || combinedText.includes('bonnell')) {
+          detectedTag = 'سوست متصلة';
+        } else if (combinedText.includes('طبي') || combinedText.includes('مضغوط') || combinedText.includes('foam')) {
+          detectedTag = 'مرتبة طبية';
+        }
+      }
+    }
+
+    // 5. Detect Image URL
+    const imageKey = findMatchingKey(row, PRODUCT_IMPORT_SYNONYMS.image);
+    let imageUrl = imageKey ? String(row[imageKey]).trim() : '';
+    if (!imageUrl || !imageUrl.startsWith('http')) {
+      imageUrl = findUrlInObject(row) || '';
+    }
+    if (!imageUrl) {
+      if (category === 'pillows') {
+        imageUrl = 'https://images.unsplash.com/photo-1584100936595-c0654b55a2e2?w=600&auto=format&fit=crop&q=60';
+      } else if (category === 'bedding') {
+        imageUrl = 'https://images.unsplash.com/photo-1540518614846-7eded433c457?w=600&auto=format&fit=crop&q=60';
+      } else {
+        imageUrl = 'https://images.unsplash.com/photo-1505693416388-ac5ce068fe85?w=600&auto=format&fit=crop&q=60';
+      }
+    }
+
+    // 6. Detect Description
+    const descKey = findMatchingKey(row, PRODUCT_IMPORT_SYNONYMS.description);
+    let description = descKey ? String(row[descKey]).trim() : '';
+    if (!description) {
+      if (category === 'pillows') {
+        description = `مخدة ${name} الطبية الفاخرة مصممة بتقنيات الميموري فوم لدعم الرقبة والعمود الفقري.`;
+      } else if (category === 'bedding') {
+        description = `طقم ومفروشات ${name} الفندقية الفاخرة المصنوعة من أجود خامات المايكروفايبر والقطن الناعم.`;
+      } else {
+        description = `مرتبة ${name} الطبية الفاخرة المصممة بنظام السوست العصرية لتوفير أقصى درجات الراحة والدعم أثناء النوم.`;
+      }
+    }
+
+    // 7. Detect Warranty
+    const warrantyKey = findMatchingKey(row, PRODUCT_IMPORT_SYNONYMS.warranty);
+    const warranty = warrantyKey ? String(row[warrantyKey]).trim() : (
+      category === 'mattresses' ? 'ضمان حقيقي ١٠ سنوات بختم موربيدو' :
+      category === 'pillows' ? 'ضمان حقيقي سنتين بختم موربيدو' : 'ضمان سنة بختم موربيدو'
+    );
+
+    // 8. Detect Serial / SKU
+    const serialKey = findMatchingKey(row, PRODUCT_IMPORT_SYNONYMS.serial);
+    const serial = serialKey ? String(row[serialKey]).trim() : `MRB-${category.substring(0, 3).toUpperCase()}-${Math.random().toString(36).substring(2, 7).toUpperCase()}`;
+
+    // 9. Detect Tag
+    const tagKey = findMatchingKey(row, PRODUCT_IMPORT_SYNONYMS.tag);
+    const tag = tagKey ? String(row[tagKey]).trim() : detectedTag;
+
+    // Grouping by normalized product name
+    const groupKey = `${category}_${name.toLowerCase().trim()}`;
+    if (productMap.has(groupKey)) {
+      const existing = productMap.get(groupKey)!;
+      if (parsedSizes.length > 0) {
+        for (const sz of parsedSizes) {
+          if (!existing.detectedSizes.some(s => s.size === sz.size)) {
+            existing.detectedSizes.push(sz);
+          }
+        }
+      }
+    } else {
+      productMap.set(groupKey, {
+        baseProduct: {
+          id: `${category}-${Math.random().toString(36).substr(2, 9)}`,
+          name,
+          price,
+          oldPrice,
+          category,
+          imageUrl,
+          description,
+          rating: 4.8,
+          tag,
+          serialNumber: serial,
+          specs: {
+            'الخامة الأساسية': category === 'mattresses' ? 'سوست كربونية قوية مع فوم فاخر' : 'ألياف مجهرية ممتازة',
+            'البلد المصنع': 'مصر (مصانع موربيدو المعتمدة)',
+            'الضمان': warranty
+          }
+        },
+        detectedSizes: [...parsedSizes]
+      });
+    }
+  }
+
+  const finalProducts: Product[] = [];
+  productMap.forEach(({ baseProduct, detectedSizes }) => {
+    finalProducts.push({
+      ...(baseProduct as Product),
+      sizes: detectedSizes.length > 0 ? detectedSizes : undefined
+    });
+  });
+
+  return finalProducts;
+}
+
 interface AdminDashboardModalProps {
   isOpen?: boolean;
   onClose: () => void;
@@ -225,6 +478,18 @@ export default function AdminDashboardModal({
   };
 
   const [activeTab, setActiveTab] = useState<string>(getInitialTab);
+
+  // Dark/Light Theme mode for Admin Dashboard
+  const [dashboardTheme, setDashboardTheme] = useState<'light' | 'dark'>(() => {
+    const saved = localStorage.getItem('morbido_admin_theme');
+    return (saved === 'dark' || saved === 'light') ? saved : 'light';
+  });
+
+  const toggleDashboardTheme = () => {
+    const next = dashboardTheme === 'light' ? 'dark' : 'light';
+    setDashboardTheme(next);
+    localStorage.setItem('morbido_admin_theme', next);
+  };
 
   // Shipping Management local states
   const [shippingForm, setShippingForm] = useState<ShippingConfig>(() => {
@@ -1789,7 +2054,6 @@ export default function AdminDashboardModal({
 
     const reader = new FileReader();
     reader.onload = (evt) => {
-      // Delay slightly to ensure parsing spinner is rendered for large files
       setTimeout(() => {
         try {
           const buffer = evt.target?.result;
@@ -1799,102 +2063,39 @@ export default function AdminDashboardModal({
             return;
           }
 
-          const workbook = XLSX.read(buffer, { type: 'array' });
-          const sheetName = workbook.SheetNames[0];
-          const worksheet = workbook.Sheets[sheetName];
-          const data = XLSX.utils.sheet_to_json(worksheet, { defval: '' });
+          let rawData: any[] = [];
 
-          if (!data || data.length === 0) {
+          // If JSON file
+          if (file.name.endsWith('.json')) {
+            const text = new TextDecoder('utf-8').decode(buffer as ArrayBuffer);
+            const parsedJson = JSON.parse(text);
+            rawData = Array.isArray(parsedJson) ? parsedJson : [parsedJson];
+          } else {
+            // Excel (.xlsx, .xls, .csv, .tsv)
+            const workbook = XLSX.read(buffer, { type: 'array' });
+            const sheetName = workbook.SheetNames[0];
+            const worksheet = workbook.Sheets[sheetName];
+            rawData = XLSX.utils.sheet_to_json(worksheet, { defval: '' });
+          }
+
+          if (!rawData || rawData.length === 0) {
             alert('الملف فارغ أو لا يحتوي على صفوف بيانات صالحة.');
             setIsParsingExcel(false);
             return;
           }
 
-          const parsedProducts: Product[] = [];
-
-          for (const row of data as any[]) {
-            let name = '';
-            let price = 0;
-            let oldPrice: number | undefined = undefined;
-            let category: Product['category'] = 'mattresses';
-            let imageUrl = 'https://images.unsplash.com/photo-1505693416388-ac5ce068fe85?w=600&auto=format&fit=crop&q=60';
-            let description = '';
-            let warranty = 'ضمان حقيقي ١٠ سنوات بختم موربيدو';
-            let sizesStr = '';
-            let serialNumExcel = '';
-
-            for (const key of Object.keys(row)) {
-              const lowerKey = key.trim().toLowerCase();
-              const val = row[key];
-              if (val === null || val === undefined || val === '') continue;
-
-              if (lowerKey.includes('اسم') || lowerKey.includes('name') || lowerKey.includes('المنتج') || lowerKey.includes('عنوان')) {
-                name = String(val).trim();
-              } else if (lowerKey.includes('سعر قديم') || lowerKey.includes('السعر القديم') || lowerKey.includes('قبل الخصم') || lowerKey.includes('old price') || lowerKey.includes('oldprice')) {
-                const parsed = parseArabicNumber(val);
-                if (parsed > 0) oldPrice = parsed;
-              } else if (lowerKey.includes('سعر') || lowerKey.includes('السعر') || lowerKey.includes('price')) {
-                price = parseArabicNumber(val);
-              } else if (lowerKey.includes('قسم') || lowerKey.includes('تصنيف') || lowerKey.includes('فئة') || lowerKey.includes('category') || lowerKey.includes('class')) {
-                category = matchCategory(String(val));
-              } else if (lowerKey.includes('رابط') || lowerKey.includes('صورة') || lowerKey.includes('الصورة') || lowerKey.includes('image') || lowerKey.includes('url') || lowerKey.includes('link')) {
-                imageUrl = String(val).trim();
-              } else if (lowerKey.includes('وصف') || lowerKey.includes('الوصف') || lowerKey.includes('desc') || lowerKey.includes('details')) {
-                description = String(val).trim();
-              } else if (lowerKey.includes('ضمان') || lowerKey.includes('الضمان') || lowerKey.includes('warranty')) {
-                warranty = String(val).trim();
-              } else if (lowerKey.includes('مقاس') || lowerKey.includes('مقسات') || lowerKey.includes('sizes') || lowerKey.includes('size')) {
-                sizesStr = String(val).trim();
-              } else if (lowerKey.includes('سيريال') || lowerKey.includes('الرقم التسلسلي') || lowerKey.includes('تسلسلي') || lowerKey.includes('serial') || lowerKey.includes('sn')) {
-                serialNumExcel = String(val).trim();
-              }
-            }
-
-            if (!name) continue;
-
-            const sizes = parseSizesAndPrices(sizesStr);
-
-            if (!description) {
-              description = `مرتبة ${name} الطبية الفاخرة المصممة لتوفر أقصى درجات الراحة والدعم للجسم أثناء النوم.`;
-            }
-
-            if (excelTargetCategory !== 'auto') {
-              category = excelTargetCategory as Product['category'];
-            }
-
-            const specs = {
-              'الخامة الأساسية': category === 'mattresses' ? 'سوست كربونية قوية مع فوم فاخر' : 'ألياف مجهرية ممتازة',
-              'البلد المصنع': 'مصر (مصانع موربيدو المعتمدة)',
-              'الضمان': warranty
-            };
-
-            const newId = `${category}-${Math.random().toString(36).substr(2, 9)}`;
-            const finalSerial = serialNumExcel || `MRB-${category.substring(0, 3).toUpperCase()}-${Math.random().toString(36).substring(2, 7).toUpperCase()}`;
-
-            parsedProducts.push({
-              id: newId,
-              name,
-              price: price || 1000,
-              oldPrice,
-              imageUrl: imageUrl || 'https://images.unsplash.com/photo-1505693416388-ac5ce068fe85?w=600&auto=format&fit=crop&q=60',
-              category,
-              description,
-              rating: 4.8,
-              specs,
-              sizes: sizes.length > 0 ? sizes : undefined,
-              serialNumber: finalSerial
-            });
-          }
+          // Universal smart parsing engine
+          const parsedProducts = smartParseProductDataset(rawData, excelTargetCategory);
 
           if (parsedProducts.length === 0) {
-            alert('لم نتمكن من استخراج منتجات من الملف. يرجى التأكد من وجود عمود يحتوي على (اسم المنتج/السعر/القسم).');
+            alert('لم نتمكن من استخراج منتجات صالحة من الملف. يرجى التأكد من احتواء الملف على أسماء أو أسعار للمنتجات.');
           } else {
             setExcelPreviewList(parsedProducts);
-            triggerToast(`📄 تم تحليل (${parsedProducts.length}) منتج من الملف الكبير بنجاح!`);
+            triggerToast(`🎉 تم بذكاء قراءة وتحليل (${parsedProducts.length}) منتج من الملف بنجاح!`);
           }
         } catch (err) {
-          console.error(err);
-          alert('حدث خطأ أثناء قراءة ملف الإكسل. يرجى التأكد من صحة الملف وحجم البيانات.');
+          console.error('Error importing file:', err);
+          alert('حدث خطأ أثناء قراءة الملف. يرجى التأكد من سلامة وصيغة الملف.');
         } finally {
           setIsParsingExcel(false);
           e.target.value = '';
@@ -1937,6 +2138,64 @@ export default function AdminDashboardModal({
     o.phone.includes(orderSearch)
   );
 
+  // Live Fawaterk Integration State & Wallet Balance Reconciler
+  const [fawaterkLiveStats, setFawaterkLiveStats] = useState<FawaterkLiveReport | null>(null);
+  const [isSyncingFawaterk, setIsSyncingFawaterk] = useState<boolean>(false);
+  const [fawaterkLastSyncedAt, setFawaterkLastSyncedAt] = useState<string | null>(null);
+  const [showOnlineAuditTable, setShowOnlineAuditTable] = useState<boolean>(false);
+
+  const handleToggleOrderPaidStatus = async (orderId: string, currentStatus?: string) => {
+    const newPaymentStatus = currentStatus === 'paid' ? 'pending' : 'paid';
+    try {
+      await updateOrderPaymentStatusInSupabase(orderId, newPaymentStatus as any);
+      triggerToast(newPaymentStatus === 'paid' 
+        ? `✅ تم تأكيد سداد الطلب #${orderId} في فواتيرك وإضافته للأرباح!` 
+        : `🧪 تم استبعاد الطلب #${orderId} كطلب تجريبي/غير مسدد.`);
+    } catch (e: any) {
+      triggerToast('❌ حدث خطأ أثناء تعديل حالة الدفع');
+    }
+  };
+
+  const handleSyncFawaterk = async () => {
+    setIsSyncingFawaterk(true);
+    try {
+      const stats = await fetchFawaterkLiveStats();
+      if (stats && stats.gatewayConnected) {
+        setFawaterkLiveStats(stats);
+        setFawaterkLastSyncedAt(new Date().toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }));
+
+        // Real-time verification: check each order against Fawaterk API
+        const onlineOrdersToVerify = orders.filter(o => o.paymentMethod === 'fawaiterk' || o.paymentStatus === 'paid');
+        let cleanedCount = 0;
+        for (const order of onlineOrdersToVerify) {
+          const invId = (order as any).fawaterk_invoice_id || (order as any).invoice_id;
+          if (invId) {
+            const check = await checkFawaterkInvoiceStatus(invId);
+            if (!check.isPaid && order.paymentStatus === 'paid') {
+              await updateOrderPaymentStatusInSupabase(order.id, 'pending');
+              cleanedCount++;
+            }
+          } else if (order.paymentStatus === 'paid' && (!order.paymentMethod || order.paymentMethod === 'fawaiterk')) {
+            // Unverified mock/test orders without a real Fawaterk invoice are moved to pending
+            await updateOrderPaymentStatusInSupabase(order.id, 'pending');
+            cleanedCount++;
+          }
+        }
+
+        // Remove any local manual override to make it 100% unified & real
+        localStorage.removeItem('morbido_fawaterk_custom_balance');
+
+        triggerToast(`🎉 تم مزامنة وتوحيد فواتيرك الحقيقية بنجاح! تم فحص كافة العمليات واستبعاد الطلبات التجريبية (${cleanedCount}).`);
+      } else {
+        triggerToast('⚠️ تعذر الاتصال ببوابة فواتيرك، يرجى التأكد من مفتاح VITE_FAWATERK_API_TOKEN');
+      }
+    } catch (e: any) {
+      triggerToast('❌ حدث خطأ أثناء المزامنة الحية مع فواتيرك');
+    } finally {
+      setIsSyncingFawaterk(false);
+    }
+  };
+
   // Analytics Calculations
   const totalRevenue = orders.reduce((acc, curr) => acc + (curr.total || 0), 0);
   const totalOrders = orders.length; // إجمالي ما تم طلبه (كام أوردر اتطلب)
@@ -1965,13 +2224,38 @@ export default function AdminDashboardModal({
   const activeOrdersCount = deliveringCount + reviewingCount + pendingCount;
   const netCompletedRevenue = orders.filter(o => o.status !== 'cancelled').reduce((acc, curr) => acc + (curr.total || 0), 0);
 
-  const codOrders = orders.filter(o => o.paymentMethod === 'cod');
+  const codOrders = orders.filter(o => o.paymentMethod === 'cod' && o.paymentStatus !== 'paid');
   const codCount = codOrders.length;
   const codRevenue = codOrders.reduce((acc, curr) => acc + (curr.total || 0), 0);
 
-  const onlineOrders = orders.filter(o => o.paymentMethod === 'fawaiterk');
-  const onlineCount = onlineOrders.length;
-  const onlineRevenue = onlineOrders.reduce((acc, curr) => acc + (curr.total || 0), 0);
+  // Strictly Real Paid Online Engine (فقط العمليات المسددة فعلياً والمدفوعة بجد عبر بوابة الدفع)
+  const paidOnlineOrders = orders.filter(o => 
+    (o.paymentStatus === 'paid' || (o as any).payment_status === 'paid') && 
+    o.status !== 'cancelled'
+  );
+  const paidOnlineCount = paidOnlineOrders.length;
+  const paidOnlineRealProfit = paidOnlineOrders.reduce((acc, curr) => acc + (curr.total || 0), 0);
+
+  // Unpaid/Incomplete Online Attempts (محاولات اختيار أونلاين لم يتم سدادها في بوابة الدفع أو ألغيت)
+  const unpaidOnlineOrders = orders.filter(o => 
+    (o.paymentMethod === 'fawaiterk' || o.paymentMethod === 'online' || o.paymentMethod === 'card') && 
+    o.paymentStatus !== 'paid' && 
+    (o as any).payment_status !== 'paid'
+  );
+  const unpaidOnlineCount = unpaidOnlineOrders.length;
+  const unpaidOnlineRevenue = unpaidOnlineOrders.reduce((acc, curr) => acc + (curr.total || 0), 0);
+
+  // Stats & Averages for Confirmed Paid Online
+  const allOnlineAttemptsCount = paidOnlineCount + unpaidOnlineCount;
+  const onlineSuccessRate = allOnlineAttemptsCount > 0 ? Math.round((paidOnlineCount / allOnlineAttemptsCount) * 100) : 100;
+  const onlineAvgOrder = paidOnlineCount > 0 ? Math.round(paidOnlineRealProfit / paidOnlineCount) : 0;
+  const onlineSharePercent = netCompletedRevenue > 0 ? Math.round((paidOnlineRealProfit / netCompletedRevenue) * 100) : 0;
+  
+  // Aliases for compatibility
+  const onlineRealProfit = paidOnlineRealProfit;
+  const onlineCount = paidOnlineCount;
+  const onlineRevenue = paidOnlineRealProfit;
+  const onlineDeliveredCount = paidOnlineOrders.filter(o => o.status === 'delivered').length;
 
   // Group by category to see what category sells most
   const categorySalesMap: Record<string, number> = {
@@ -2431,62 +2715,76 @@ ${itemsText}
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#F8FAFC] flex flex-col md:flex-row overflow-hidden text-right font-sans dir-rtl select-none md:select-auto animate-in fade-in duration-300">
+    <div className={`admin-dashboard-container fixed inset-0 z-50 flex flex-col md:flex-row overflow-hidden text-right font-sans dir-rtl select-none md:select-auto animate-in fade-in duration-300 ${
+      dashboardTheme === 'dark' ? 'dark admin-dark bg-[#0B1120] text-slate-100' : 'admin-light bg-[#F8FAFC] text-slate-900'
+    }`}>
 
       {/* 1. Mobile Top Bar (Visible only on mobile/tablet) */}
-      <div className="md:hidden bg-[#0B1528] text-white p-3.5 border-b border-slate-800 flex items-center justify-between z-30 shrink-0 shadow-md">
+      <div className={`md:hidden p-3.5 border-b flex items-center justify-between z-30 shrink-0 shadow-xs ${
+        dashboardTheme === 'dark' ? 'bg-[#0B1120] border-slate-800 text-white' : 'bg-[#0F172A] border-slate-800 text-white'
+      }`}>
         <div className="flex items-center gap-2.5">
           <button
             type="button"
             onClick={() => setIsMobileSidebarOpen(!isMobileSidebarOpen)}
-            className="p-2 rounded-xl bg-slate-800 text-white hover:bg-slate-700 active:scale-95 transition-all cursor-pointer"
+            className="p-2 rounded-xl bg-slate-800 text-slate-200 hover:bg-slate-700 active:scale-95 transition-all cursor-pointer"
             title="فتح القائمة الجانبية"
           >
-            <Menu className="w-5 h-5 text-teal-400" />
+            <Menu className="w-5 h-5 text-slate-200" />
           </button>
           <div className="flex items-center gap-2">
-            <span className="w-7 h-7 rounded-lg bg-primary text-white flex items-center justify-center font-black text-xs shadow-sm">M</span>
+            <span className="w-7 h-7 rounded-lg bg-[#004D95] text-white flex items-center justify-center font-black text-xs shadow-xs">M</span>
             <div>
-              <h2 className="text-xs font-black leading-none">موربيدو بد Morbido</h2>
-              <span className="text-[10px] text-teal-400 font-bold">لوحة التحكم المركزية</span>
+              <h2 className="text-xs font-bold leading-none text-white">موربيدو بد Morbido</h2>
+              <span className="text-[10px] text-slate-400 font-medium">لوحة التحكم المركزية</span>
             </div>
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={onClose}
-          className="flex items-center gap-1.5 bg-gradient-to-r from-primary to-teal-600 hover:from-primary/90 text-white px-3 py-1.5 rounded-xl text-xs font-bold transition-all shadow-sm active:scale-95 cursor-pointer"
-        >
-          <Store className="w-3.5 h-3.5" />
-          <span>المتجر</span>
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={toggleDashboardTheme}
+            className="p-2 rounded-xl bg-slate-800 text-amber-300 hover:bg-slate-700 cursor-pointer transition-all"
+            title="تبديل المظهر (ليلي / نهاري)"
+          >
+            {dashboardTheme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            className="flex items-center gap-1.5 bg-[#004D95] hover:bg-[#003B73] text-white px-3 py-1.5 rounded-xl text-xs font-semibold transition-all shadow-xs active:scale-95 cursor-pointer"
+          >
+            <Store className="w-3.5 h-3.5" />
+            <span>المتجر</span>
+          </button>
+        </div>
       </div>
 
       {/* 2. Mobile Drawer Backdrop */}
       {isMobileSidebarOpen && (
         <div
           onClick={() => setIsMobileSidebarOpen(false)}
-          className="fixed inset-0 bg-black/60 backdrop-blur-xs z-40 md:hidden animate-in fade-in duration-200"
+          className="fixed inset-0 bg-black/50 backdrop-blur-xs z-40 md:hidden animate-in fade-in duration-200"
         />
       )}
 
       {/* 3. Dedicated Sidebar Navigation (Full Height) */}
-      <aside className={`fixed md:static top-0 right-0 bottom-0 w-72 md:w-72 bg-[#0B1528] text-slate-200 z-50 md:z-auto flex flex-col border-l border-slate-800 shadow-2xl md:shadow-none transition-transform duration-300 ease-in-out shrink-0 ${
+      <aside className={`fixed md:static top-0 right-0 bottom-0 w-72 md:w-72 bg-[#0F172A] text-slate-200 z-50 md:z-auto flex flex-col border-l border-slate-800/80 shadow-xl md:shadow-none transition-transform duration-300 ease-in-out shrink-0 ${
         isMobileSidebarOpen ? 'translate-x-0' : 'translate-x-full md:translate-x-0'
       }`}>
         {/* Brand & User Header */}
-        <div className="p-4 border-b border-slate-800/80 space-y-3 shrink-0 bg-slate-950/40">
+        <div className="p-4 border-b border-slate-800 space-y-3 shrink-0 bg-slate-900/60">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2.5">
-              <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-primary to-sky-700 flex items-center justify-center text-white font-black text-lg shadow-md shadow-primary/20">
+              <div className="w-9 h-9 rounded-xl bg-[#004D95] flex items-center justify-center text-white font-black text-base shadow-xs">
                 M
               </div>
               <div>
-                <h2 className="font-black text-sm text-white tracking-wide">لوحة تحكم موربيدو</h2>
+                <h2 className="font-bold text-sm text-white tracking-wide">لوحة تحكم موربيدو</h2>
                 <div className="flex items-center gap-1.5 mt-0.5">
-                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                  <span className="text-[10px] font-bold text-emerald-400">متصل بالسيستم 🟢</span>
+                  <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                  <span className="text-[10px] font-medium text-emerald-400">متصل بالنظام</span>
                 </div>
               </div>
             </div>
@@ -2501,12 +2799,12 @@ ${itemsText}
           </div>
 
           {/* User Role Card */}
-          <div className="bg-slate-900/90 rounded-xl p-2.5 border border-slate-800 flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-slate-800 text-teal-300 flex items-center justify-center font-bold text-xs shrink-0">
-              <ShieldCheck className="w-4 h-4 text-teal-400" />
+          <div className="bg-slate-800/80 rounded-xl p-2.5 border border-slate-700/60 flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-lg bg-slate-700/80 text-blue-300 flex items-center justify-center font-bold text-xs shrink-0">
+              <ShieldCheck className="w-4 h-4 text-blue-400" />
             </div>
             <div className="flex-1 min-w-0">
-              <p className="text-xs font-bold text-white truncate">
+              <p className="text-xs font-semibold text-white truncate">
                 {currentUser?.name || (isDesigner ? 'المصمم المعتمد' : 'مدير النظام')}
               </p>
               <p className="text-[10px] text-slate-400 truncate">
@@ -2519,9 +2817,9 @@ ${itemsText}
         {/* Categorized Menu Links (Scrollable Sidebar) */}
         <div className="flex-1 overflow-y-auto p-3 space-y-4 scrollbar-thin scrollbar-thumb-slate-800">
           
-          {/* Group 1: التحليلات والبحث السريع */}
+          {/* Group 1: التحليلات والمتابعة */}
           <div className="space-y-1">
-            <span className="text-[10px] font-black text-slate-400 px-3 uppercase tracking-wider block">
+            <span className="text-[10px] font-bold text-slate-400 px-3 uppercase tracking-wider block">
               التحليلات والمتابعة
             </span>
 
@@ -2529,15 +2827,15 @@ ${itemsText}
               <button
                 type="button"
                 onClick={() => { setActiveTab('analytics'); setIsMobileSidebarOpen(false); }}
-                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium transition-all cursor-pointer ${
                   activeTab === 'analytics'
-                    ? 'bg-[#004D95] text-white shadow-md shadow-blue-900/30'
-                    : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                    ? 'bg-[#004D95] text-white shadow-xs font-semibold'
+                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                 }`}
               >
                 <div className="flex items-center gap-2.5">
-                  <TrendingUp className={`w-4 h-4 ${activeTab === 'analytics' ? 'text-teal-300' : 'text-slate-400'}`} />
-                  <span>📊 التقارير والأرباح</span>
+                  <TrendingUp className={`w-4 h-4 ${activeTab === 'analytics' ? 'text-white' : 'text-slate-400'}`} />
+                  <span>المبيعات</span>
                 </div>
               </button>
             )}
@@ -2546,26 +2844,26 @@ ${itemsText}
               <button
                 type="button"
                 onClick={() => { setActiveTab('customer_search'); setIsMobileSidebarOpen(false); }}
-                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium transition-all cursor-pointer ${
                   activeTab === 'customer_search'
-                    ? 'bg-[#004D95] text-white shadow-md shadow-blue-900/30 ring-1 ring-sky-400'
-                    : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                    ? 'bg-[#004D95] text-white shadow-xs font-semibold'
+                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                 }`}
               >
                 <div className="flex items-center gap-2.5">
-                  <Search className={`w-4 h-4 ${activeTab === 'customer_search' ? 'text-sky-300 animate-pulse' : 'text-sky-400'}`} />
-                  <span>🔍 بحث الفواتير والعملاء</span>
+                  <Search className={`w-4 h-4 ${activeTab === 'customer_search' ? 'text-white' : 'text-slate-400'}`} />
+                  <span>بحث الفواتير والعملاء</span>
                 </div>
-                <span className="bg-sky-500/20 text-sky-300 text-[10px] font-mono font-bold px-2 py-0.5 rounded-full border border-sky-400/30">
+                <span className="bg-slate-800 text-slate-300 text-[10px] font-mono font-bold px-2 py-0.5 rounded-full border border-slate-700">
                   {orders.length}
                 </span>
               </button>
             )}
           </div>
 
-          {/* Group 2: المبيعات والطلبات */}
+          {/* Group 2: المبيعات والفواتير */}
           <div className="space-y-1">
-            <span className="text-[10px] font-black text-slate-400 px-3 uppercase tracking-wider block">
+            <span className="text-[10px] font-bold text-slate-400 px-3 uppercase tracking-wider block">
               المبيعات والفواتير
             </span>
 
@@ -2573,17 +2871,17 @@ ${itemsText}
               <button
                 type="button"
                 onClick={() => { setActiveTab('orders'); setIsMobileSidebarOpen(false); }}
-                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium transition-all cursor-pointer ${
                   activeTab === 'orders'
-                    ? 'bg-[#004D95] text-white shadow-md'
-                    : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                    ? 'bg-[#004D95] text-white shadow-xs font-semibold'
+                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                 }`}
               >
                 <div className="flex items-center gap-2.5">
-                  <ShoppingBag className={`w-4 h-4 ${activeTab === 'orders' ? 'text-teal-300' : 'text-slate-400'}`} />
+                  <ShoppingBag className={`w-4 h-4 ${activeTab === 'orders' ? 'text-white' : 'text-slate-400'}`} />
                   <span>الطلبات الواردة</span>
                 </div>
-                <span className="bg-blue-500/20 text-blue-300 text-[10px] font-mono font-bold px-2 py-0.5 rounded-full">
+                <span className="bg-slate-800 text-slate-300 text-[10px] font-mono font-bold px-2 py-0.5 rounded-full border border-slate-700">
                   {orders.length}
                 </span>
               </button>
@@ -2593,17 +2891,17 @@ ${itemsText}
               <button
                 type="button"
                 onClick={() => { setActiveTab('invoices'); setIsMobileSidebarOpen(false); }}
-                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium transition-all cursor-pointer ${
                   activeTab === 'invoices'
-                    ? 'bg-emerald-700 text-white shadow-md'
-                    : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                    ? 'bg-[#004D95] text-white shadow-xs font-semibold'
+                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                 }`}
               >
                 <div className="flex items-center gap-2.5">
-                  <ShieldCheck className={`w-4 h-4 ${activeTab === 'invoices' ? 'text-emerald-300' : 'text-emerald-400'}`} />
+                  <ShieldCheck className={`w-4 h-4 ${activeTab === 'invoices' ? 'text-white' : 'text-slate-400'}`} />
                   <span>الضمان الرقمي المفعّل</span>
                 </div>
-                <span className="bg-emerald-500/20 text-emerald-300 text-[10px] font-mono font-bold px-2 py-0.5 rounded-full">
+                <span className="bg-slate-800 text-slate-300 text-[10px] font-mono font-bold px-2 py-0.5 rounded-full border border-slate-700">
                   {warranties.length}
                 </span>
               </button>
@@ -2612,7 +2910,7 @@ ${itemsText}
 
           {/* Group 3: المنتجات والكتالوج */}
           <div className="space-y-1">
-            <span className="text-[10px] font-black text-slate-400 px-3 uppercase tracking-wider block">
+            <span className="text-[10px] font-bold text-slate-400 px-3 uppercase tracking-wider block">
               الكتالوج والمخزون
             </span>
 
@@ -2620,17 +2918,17 @@ ${itemsText}
               <button
                 type="button"
                 onClick={() => { setActiveTab('products'); setIsMobileSidebarOpen(false); }}
-                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium transition-all cursor-pointer ${
                   activeTab === 'products'
-                    ? 'bg-[#004D95] text-white shadow-md'
-                    : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                    ? 'bg-[#004D95] text-white shadow-xs font-semibold'
+                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                 }`}
               >
                 <div className="flex items-center gap-2.5">
-                  <Package className={`w-4 h-4 ${activeTab === 'products' ? 'text-teal-300' : 'text-slate-400'}`} />
+                  <Package className={`w-4 h-4 ${activeTab === 'products' ? 'text-white' : 'text-slate-400'}`} />
                   <span>إدارة المنتجات والمقاسات</span>
                 </div>
-                <span className="bg-slate-800 text-slate-300 text-[10px] font-mono font-bold px-2 py-0.5 rounded-full">
+                <span className="bg-slate-800 text-slate-300 text-[10px] font-mono font-bold px-2 py-0.5 rounded-full border border-slate-700">
                   {products.length}
                 </span>
               </button>
@@ -2640,17 +2938,17 @@ ${itemsText}
               <button
                 type="button"
                 onClick={() => { setActiveTab('bulk_pricing'); setIsMobileSidebarOpen(false); }}
-                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium transition-all cursor-pointer ${
                   activeTab === 'bulk_pricing'
-                    ? 'bg-gradient-to-r from-amber-600 to-amber-700 text-white shadow-md shadow-amber-900/40 ring-1 ring-amber-400'
-                    : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                    ? 'bg-[#004D95] text-white shadow-xs font-semibold'
+                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                 }`}
               >
                 <div className="flex items-center gap-2.5">
-                  <Coins className={`w-4 h-4 ${activeTab === 'bulk_pricing' ? 'text-white' : 'text-amber-400 animate-pulse'}`} />
-                  <span>⚡ تعديل الأسعار والمقاسات (+ / -)</span>
+                  <Coins className={`w-4 h-4 ${activeTab === 'bulk_pricing' ? 'text-white' : 'text-slate-400'}`} />
+                  <span>تعديل الأسعار الجماعي</span>
                 </div>
-                <span className="bg-amber-500/20 text-amber-300 text-[9px] font-bold px-2 py-0.5 rounded-full border border-amber-400/30">
+                <span className="bg-slate-800 text-slate-300 text-[9px] font-bold px-2 py-0.5 rounded-full border border-slate-700">
                   شامل
                 </span>
               </button>
@@ -2660,15 +2958,15 @@ ${itemsText}
               <button
                 type="button"
                 onClick={() => { setActiveTab('labels'); setIsMobileSidebarOpen(false); }}
-                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium transition-all cursor-pointer ${
                   activeTab === 'labels'
-                    ? 'bg-[#004D95] text-white shadow-md'
-                    : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                    ? 'bg-[#004D95] text-white shadow-xs font-semibold'
+                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                 }`}
               >
                 <div className="flex items-center gap-2.5">
-                  <QrCode className={`w-4 h-4 ${activeTab === 'labels' ? 'text-emerald-300' : 'text-emerald-400 animate-pulse'}`} />
-                  <span>ملصقات الـ QR والباركود</span>
+                  <QrCode className={`w-4 h-4 ${activeTab === 'labels' ? 'text-white' : 'text-slate-400'}`} />
+                  <span>ملصقات QR والباركود</span>
                 </div>
               </button>
             )}
@@ -2676,7 +2974,7 @@ ${itemsText}
 
           {/* Group 4: التسويق والمتجر */}
           <div className="space-y-1">
-            <span className="text-[10px] font-black text-slate-400 px-3 uppercase tracking-wider block">
+            <span className="text-[10px] font-bold text-slate-400 px-3 uppercase tracking-wider block">
               التسويق وإعدادات المتجر
             </span>
 
@@ -2684,17 +2982,17 @@ ${itemsText}
               <button
                 type="button"
                 onClick={() => { setActiveTab('coupons'); setIsMobileSidebarOpen(false); }}
-                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium transition-all cursor-pointer ${
                   activeTab === 'coupons'
-                    ? 'bg-[#004D95] text-white shadow-md'
-                    : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                    ? 'bg-[#004D95] text-white shadow-xs font-semibold'
+                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                 }`}
               >
                 <div className="flex items-center gap-2.5">
-                  <Percent className={`w-4 h-4 ${activeTab === 'coupons' ? 'text-emerald-300' : 'text-emerald-400'}`} />
+                  <Percent className={`w-4 h-4 ${activeTab === 'coupons' ? 'text-white' : 'text-slate-400'}`} />
                   <span>كوبونات الخصم</span>
                 </div>
-                <span className="bg-emerald-500/20 text-emerald-300 text-[10px] font-mono font-bold px-2 py-0.5 rounded-full">
+                <span className="bg-slate-800 text-slate-300 text-[10px] font-mono font-bold px-2 py-0.5 rounded-full border border-slate-700">
                   {coupons.length}
                 </span>
               </button>
@@ -2704,17 +3002,17 @@ ${itemsText}
               <button
                 type="button"
                 onClick={() => { setActiveTab('reviews'); setIsMobileSidebarOpen(false); }}
-                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium transition-all cursor-pointer ${
                   activeTab === 'reviews'
-                    ? 'bg-[#004D95] text-white shadow-md'
-                    : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                    ? 'bg-[#004D95] text-white shadow-xs font-semibold'
+                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                 }`}
               >
                 <div className="flex items-center gap-2.5">
-                  <Star className={`w-4 h-4 ${activeTab === 'reviews' ? 'text-amber-300' : 'text-amber-400'}`} />
+                  <Star className={`w-4 h-4 ${activeTab === 'reviews' ? 'text-white' : 'text-slate-400'}`} />
                   <span>التقييمات والآراء</span>
                 </div>
-                <span className="bg-amber-500/20 text-amber-300 text-[10px] font-mono font-bold px-2 py-0.5 rounded-full">
+                <span className="bg-slate-800 text-slate-300 text-[10px] font-mono font-bold px-2 py-0.5 rounded-full border border-slate-700">
                   {reviews.length}
                 </span>
               </button>
@@ -2724,14 +3022,14 @@ ${itemsText}
               <button
                 type="button"
                 onClick={() => { setActiveTab('shipping'); setIsMobileSidebarOpen(false); }}
-                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium transition-all cursor-pointer ${
                   activeTab === 'shipping'
-                    ? 'bg-[#004D95] text-white shadow-md'
-                    : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                    ? 'bg-[#004D95] text-white shadow-xs font-semibold'
+                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                 }`}
               >
                 <div className="flex items-center gap-2.5">
-                  <Truck className={`w-4 h-4 ${activeTab === 'shipping' ? 'text-sky-300' : 'text-sky-400'}`} />
+                  <Truck className={`w-4 h-4 ${activeTab === 'shipping' ? 'text-white' : 'text-slate-400'}`} />
                   <span>أسعار الشحن والمحافظات</span>
                 </div>
               </button>
@@ -2741,62 +3039,61 @@ ${itemsText}
               <button
                 type="button"
                 onClick={() => { setActiveTab('custom_sizes'); setIsMobileSidebarOpen(false); }}
-                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium transition-all cursor-pointer ${
                   activeTab === 'custom_sizes'
-                    ? 'bg-[#004D95] text-white shadow-md'
-                    : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                    ? 'bg-[#004D95] text-white shadow-xs font-semibold'
+                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                 }`}
               >
                 <div className="flex items-center gap-2.5">
-                  <Ruler className={`w-4 h-4 ${activeTab === 'custom_sizes' ? 'text-amber-300' : 'text-amber-400'}`} />
-                  <span>تسعير المقاسات الخاصة والطلبات</span>
+                  <Ruler className={`w-4 h-4 ${activeTab === 'custom_sizes' ? 'text-white' : 'text-slate-400'}`} />
+                  <span>المقاسات الخاصة والتفصيل</span>
                 </div>
                 {customSizeRequests.length > 0 && (
-                  <span className="bg-amber-500/20 text-amber-300 text-[10px] font-mono font-bold px-2 py-0.5 rounded-full">
+                  <span className="bg-slate-800 text-slate-300 text-[10px] font-mono font-bold px-2 py-0.5 rounded-full border border-slate-700">
                     {customSizeRequests.length}
                   </span>
                 )}
               </button>
             )}
 
-
             {(isAdmin || permissions.canManagePhrases) && (
               <button
                 type="button"
                 onClick={() => { setActiveTab('designer_phrases'); setIsMobileSidebarOpen(false); }}
-                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium transition-all cursor-pointer ${
                   activeTab === 'designer_phrases'
-                    ? 'bg-[#004D95] text-white shadow-md'
-                    : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                    ? 'bg-[#004D95] text-white shadow-xs font-semibold'
+                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                 }`}
               >
                 <div className="flex items-center gap-2.5">
-                  <Settings className={`w-4 h-4 ${activeTab === 'designer_phrases' ? 'text-teal-300' : 'text-slate-400'}`} />
+                  <Settings className={`w-4 h-4 ${activeTab === 'designer_phrases' ? 'text-white' : 'text-slate-400'}`} />
                   <span>نصوص وبانرات الموقع</span>
                 </div>
               </button>
             )}
           </div>
 
-          {/* Group 5: الحسابات والأمان والذكاء الاصطناعي */}
+          {/* Group 5: الحسابات والأمان */}
           <div className="space-y-1">
-            <span className="text-[10px] font-black text-slate-400 px-3 uppercase tracking-wider block">
-              الحسابات والذكاء الاصطناعي
+            <span className="text-[10px] font-bold text-slate-400 px-3 uppercase tracking-wider block">
+              الحسابات والأمان
             </span>
 
             {isAdmin && (
               <button
                 type="button"
                 onClick={() => { setActiveTab('gemini_key'); setIsMobileSidebarOpen(false); }}
-                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium transition-all cursor-pointer ${
                   activeTab === 'gemini_key'
-                    ? 'bg-purple-800 text-white shadow-md ring-1 ring-purple-400'
-                    : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                    ? 'bg-[#004D95] text-white shadow-xs font-semibold'
+                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                 }`}
               >
                 <div className="flex items-center gap-2.5">
-                  <Bot className={`w-4 h-4 ${activeTab === 'gemini_key' ? 'text-purple-300' : 'text-purple-400'}`} />
-                  <span>مفتاح Gemini API (البوت)</span>
+                  <Bot className={`w-4 h-4 ${activeTab === 'gemini_key' ? 'text-white' : 'text-slate-400'}`} />
+                  <span>مفتاح Gemini API</span>
                 </div>
               </button>
             )}
@@ -2805,15 +3102,15 @@ ${itemsText}
               <button
                 type="button"
                 onClick={() => { setActiveTab('telegram'); setIsMobileSidebarOpen(false); }}
-                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium transition-all cursor-pointer ${
                   activeTab === 'telegram'
-                    ? 'bg-[#004D95] text-white shadow-md'
-                    : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                    ? 'bg-[#004D95] text-white shadow-xs font-semibold'
+                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                 }`}
               >
                 <div className="flex items-center gap-2.5">
-                  <Send className={`w-4 h-4 ${activeTab === 'telegram' ? 'text-sky-300' : 'text-sky-400'}`} />
-                  <span>ربط بوت تلجرام</span>
+                  <Send className={`w-4 h-4 ${activeTab === 'telegram' ? 'text-white' : 'text-slate-400'}`} />
+                  <span>إشعارات بوت تلجرام</span>
                 </div>
                 {isBotUnlocked ? (
                   <Unlock className="w-3.5 h-3.5 text-emerald-400" />
@@ -2827,15 +3124,15 @@ ${itemsText}
               <button
                 type="button"
                 onClick={() => { setActiveTab('users'); setIsMobileSidebarOpen(false); }}
-                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium transition-all cursor-pointer ${
                   activeTab === 'users'
-                    ? 'bg-purple-700 text-white shadow-md'
-                    : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                    ? 'bg-[#004D95] text-white shadow-xs font-semibold'
+                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                 }`}
               >
                 <div className="flex items-center gap-2.5">
-                  <ShieldCheck className={`w-4 h-4 ${activeTab === 'users' ? 'text-purple-300' : 'text-purple-400'}`} />
-                  <span>الحسابات والصلاحيات (RBAC)</span>
+                  <ShieldCheck className={`w-4 h-4 ${activeTab === 'users' ? 'text-white' : 'text-slate-400'}`} />
+                  <span>فريق العمل والصلاحيات</span>
                 </div>
               </button>
             )}
@@ -2844,15 +3141,15 @@ ${itemsText}
               <button
                 type="button"
                 onClick={() => { setActiveTab('security'); setIsMobileSidebarOpen(false); }}
-                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium transition-all cursor-pointer ${
                   activeTab === 'security'
-                    ? 'bg-[#004D95] text-white shadow-md'
-                    : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                    ? 'bg-[#004D95] text-white shadow-xs font-semibold'
+                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                 }`}
               >
                 <div className="flex items-center gap-2.5">
-                  <Key className={`w-4 h-4 ${activeTab === 'security' ? 'text-amber-300' : 'text-amber-400'}`} />
-                  <span>الحماية وتغيير كلمة السر</span>
+                  <Key className={`w-4 h-4 ${activeTab === 'security' ? 'text-white' : 'text-slate-400'}`} />
+                  <span>الأمان وكلمات المرور</span>
                 </div>
               </button>
             )}
@@ -2861,126 +3158,156 @@ ${itemsText}
               <button
                 type="button"
                 onClick={() => { setActiveTab('designer_security'); setIsMobileSidebarOpen(false); }}
-                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium transition-all cursor-pointer ${
                   activeTab === 'designer_security'
-                    ? 'bg-[#004D95] text-white shadow-md'
-                    : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                    ? 'bg-[#004D95] text-white shadow-xs font-semibold'
+                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                 }`}
               >
                 <div className="flex items-center gap-2.5">
-                  <Key className="w-4 h-4 text-teal-400" />
-                  <span>حساب وأمان المصمم</span>
+                  <Key className="w-4 h-4 text-slate-400" />
+                  <span>أمان حساب المصمم</span>
                 </div>
               </button>
             )}
           </div>
         </div>
 
-        {/* Sidebar Footer: Return to Store & Actions */}
-        <div className="p-3.5 border-t border-slate-800 space-y-2 shrink-0 bg-slate-950/60">
+        {/* Sidebar Footer: Return to Store */}
+        <div className="p-3.5 border-t border-slate-800 shrink-0 bg-slate-900/60">
           <button
             type="button"
             onClick={onClose}
-            className="w-full bg-gradient-to-r from-primary to-teal-600 hover:from-primary/90 hover:to-teal-500 text-white py-3 px-3.5 rounded-xl font-black text-xs shadow-lg shadow-primary/20 transition-all flex items-center justify-center gap-2 active:scale-95 cursor-pointer"
+            className="w-full bg-[#004D95] hover:bg-[#003B73] text-white py-2.5 px-3.5 rounded-xl font-semibold text-xs transition-all flex items-center justify-center gap-2 active:scale-95 cursor-pointer shadow-xs"
           >
             <Store className="w-4 h-4" />
-            <span>العودة وتصفح المتجر 🛍️</span>
+            <span>العودة للمتجر</span>
           </button>
         </div>
       </aside>
 
       {/* 4. Main Dashboard Page Content Canvas */}
-      <main className="flex-1 flex flex-col min-w-0 bg-[#F8FAFC] overflow-hidden">
+      <main className="flex-1 flex flex-col min-w-0 overflow-hidden">
         
         {/* Top Header Bar for Desktop / Tablets */}
-        <header className="bg-white border-b border-gray-200 px-4 sm:px-6 py-3.5 flex items-center justify-between gap-4 shrink-0 shadow-2xs z-10">
+        <header className={`border-b px-4 sm:px-6 py-3.5 flex items-center justify-between gap-4 shrink-0 z-10 shadow-2xs transition-colors ${
+          dashboardTheme === 'dark' ? 'bg-[#0F172A] border-slate-800 text-white' : 'bg-white border-gray-200 text-gray-900'
+        }`}>
           <div className="flex items-center gap-3">
             <button
               type="button"
               onClick={() => setIsMobileSidebarOpen(true)}
-              className="md:hidden p-2 rounded-xl bg-gray-100 text-gray-700 hover:bg-gray-200 cursor-pointer"
+              className={`md:hidden p-2 rounded-xl cursor-pointer ${
+                dashboardTheme === 'dark' ? 'bg-slate-800 text-slate-200' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+              }`}
             >
               <Menu className="w-5 h-5" />
             </button>
             
             <div>
-              <div className="flex items-center gap-2 text-xs text-gray-400">
+              <div className={`flex items-center gap-2 text-xs font-medium ${
+                dashboardTheme === 'dark' ? 'text-slate-400' : 'text-gray-400'
+              }`}>
                 <span>لوحة التحكم</span>
                 <span>/</span>
-                <span className="font-black text-[#004D95]">
-                  {activeTab === 'analytics' ? 'التقارير والأرباح' :
+                <span className="font-semibold text-[#004D95] dark:text-sky-400">
+                  {activeTab === 'analytics' ? 'المبيعات' :
                    activeTab === 'customer_search' ? 'بحث الفواتير والعملاء' :
                    activeTab === 'orders' ? 'الطلبات الواردة' :
-                   activeTab === 'invoices' ? 'الضمان الرقمي المفعّل' :
+                   activeTab === 'invoices' ? 'الضمان الرقمي' :
                    activeTab === 'products' ? 'إدارة المنتجات والمقاسات' :
-                   activeTab === 'bulk_pricing' ? '⚡ تعديل الأسعار والمقاسات' :
+                   activeTab === 'bulk_pricing' ? 'تعديل الأسعار الجماعي' :
                    activeTab === 'labels' ? 'ملصقات QR والباركود' :
                    activeTab === 'reviews' ? 'التقييمات والآراء' :
                    activeTab === 'coupons' ? 'كوبونات الخصم' :
                    activeTab === 'shipping' ? 'أسعار الشحن والمحافظات' :
-                   activeTab === 'users' ? 'الحسابات والصلاحيات (RBAC)' :
+                   activeTab === 'custom_sizes' ? 'المقاسات الخاصة والتفصيل' :
+                   activeTab === 'users' ? 'فريق العمل والصلاحيات' :
                    activeTab === 'gemini_key' ? 'مفتاح Gemini API' :
-                   activeTab === 'telegram' ? 'ربط بوت تلجرام' :
-                   activeTab === 'designer_phrases' ? 'تعديل نصوص الموقع' : 'لوحة التحكم'}
+                   activeTab === 'telegram' ? 'إشعارات تلجرام' :
+                   activeTab === 'designer_phrases' ? 'نصوص وبانرات المتجر' : 'لوحة التحكم'}
                 </span>
               </div>
-              <h1 className="text-sm sm:text-base md:text-lg font-black text-charcoal mt-0.5">
-                {activeTab === 'analytics' && '📊 تقارير المبيعات وتحليلات الأرباح'}
-                {activeTab === 'customer_search' && '🔍 محرك بحث الفواتير والعملاء والمشتريات'}
-                {activeTab === 'orders' && '📦 سجل الطلبات والمبيعات الواردة'}
-                {activeTab === 'invoices' && '🛡️ شهادات الضمان المعتمد والفواتير'}
-                {activeTab === 'products' && '🛏️ إدارة الكتالوج والمنتجات والأسعار'}
-                {activeTab === 'bulk_pricing' && '⚡ وحدة التعديل الجماعي الذكي للأسعار والمقاسات'}
-                {activeTab === 'labels' && '📱 ملصقات الباركود والـ QR الرقمية'}
-                {activeTab === 'reviews' && '⭐ إدارة التقييمات وآراء العملاء'}
-                {activeTab === 'coupons' && '🎟️ إدارة كوبونات وأكواد الخصم'}
-                {activeTab === 'shipping' && '🚚 إعدادات الشحن وتكلفة المحافظات'}
-                {activeTab === 'users' && '👥 صلاحيات وحسابات طاقم العمل'}
-                {activeTab === 'gemini_key' && '🤖 مفتاح الذكاء الاصطناعي للبوت'}
-                {activeTab === 'telegram' && '✈️ إشعارات بوت تلجرام للطلبات'}
-                {activeTab === 'designer_phrases' && '✍️ نصوص وعناوين وبانرات المتجر'}
-                {activeTab === 'security' && '🔒 الحماية وتغيير بيانات الدخول'}
-                {activeTab === 'designer_security' && '🔑 أمان حساب المصمم'}
+              <h1 className={`text-sm sm:text-base md:text-lg font-bold mt-0.5 ${
+                dashboardTheme === 'dark' ? 'text-white' : 'text-gray-900'
+              }`}>
+                {activeTab === 'analytics' && 'المبيعات'}
+                {activeTab === 'customer_search' && 'محرك بحث الفواتير والعملاء والمشتريات'}
+                {activeTab === 'orders' && 'سجل الطلبات والمبيعات الواردة'}
+                {activeTab === 'invoices' && 'شهادات الضمان المعتمد والفواتير'}
+                {activeTab === 'products' && 'إدارة المنتجات والكتالوج والمقاسات'}
+                {activeTab === 'bulk_pricing' && 'تعديل الأسعار والمقاسات الجماعي'}
+                {activeTab === 'labels' && 'ملصقات الباركود والـ QR الرقمية'}
+                {activeTab === 'reviews' && 'إدارة التقييمات وآراء العملاء'}
+                {activeTab === 'coupons' && 'إدارة كوبونات وأكواد الخصم'}
+                {activeTab === 'shipping' && 'إعدادات الشحن وتكلفة المحافظات'}
+                {activeTab === 'custom_sizes' && 'إدارة تسعير المقاسات الخاصة والتفصيل'}
+                {activeTab === 'users' && 'صلاحيات وحسابات طاقم العمل'}
+                {activeTab === 'gemini_key' && 'مفتاح الذكاء الاصطناعي للبوت'}
+                {activeTab === 'telegram' && 'إعدادات إشعارات تلجرام للطلبات'}
+                {activeTab === 'designer_phrases' && 'نصوص وعناوين وبانرات المتجر'}
+                {activeTab === 'security' && 'الأمان وتغيير بيانات الدخول'}
+                {activeTab === 'designer_security' && 'أمان حساب المصمم'}
               </h1>
             </div>
           </div>
 
-          {/* Quick Header Badges & Store Back Button */}
+          {/* Quick Header Badges, Theme Toggle & Store Back Button */}
           <div className="flex items-center gap-2.5">
-            <div className="hidden lg:flex items-center gap-3 bg-gray-50 border border-gray-200 px-3.5 py-1.5 rounded-xl text-xs font-mono">
-              <span className="text-gray-500 font-sans">الطلبات: <strong className="text-blue-700 font-black font-mono">{orders.length}</strong></span>
-              <span className="text-gray-300">|</span>
-              <span className="text-gray-500 font-sans">المبيعات: <strong className="text-emerald-700 font-black font-mono">{totalRevenue.toLocaleString('ar-EG')} ج.م</strong></span>
+            <div className={`hidden lg:flex items-center gap-3 border px-3.5 py-1.5 rounded-xl text-xs ${
+              dashboardTheme === 'dark' ? 'bg-slate-800/80 border-slate-700 text-slate-300' : 'bg-gray-50 border-gray-200 text-gray-700'
+            }`}>
+              <span className={dashboardTheme === 'dark' ? 'text-slate-400' : 'text-gray-500'}>الطلبات: <strong className={`font-bold font-mono ${dashboardTheme === 'dark' ? 'text-white' : 'text-gray-900'}`}>{orders.length}</strong></span>
+              <span className={dashboardTheme === 'dark' ? 'text-slate-600' : 'text-gray-300'}>|</span>
+              <span className={dashboardTheme === 'dark' ? 'text-slate-400' : 'text-gray-500'}>المبيعات: <strong className="text-[#004D95] dark:text-sky-400 font-bold font-mono">{totalRevenue.toLocaleString('ar-EG')} ج.م</strong></span>
             </div>
+
+            {/* Dark / Light Mode Switcher */}
+            <button
+              type="button"
+              onClick={toggleDashboardTheme}
+              className={`p-2 rounded-xl border transition-all flex items-center justify-center cursor-pointer shadow-2xs active:scale-95 ${
+                dashboardTheme === 'dark'
+                  ? 'bg-slate-800 border-slate-700 text-amber-400 hover:bg-slate-700'
+                  : 'bg-white border-gray-200 text-slate-700 hover:bg-gray-100 hover:text-slate-900'
+              }`}
+              title={dashboardTheme === 'dark' ? 'التحويل للوضع النهاري (Light Mode)' : 'التحويل للوضع الليلي (Dark Mode)'}
+            >
+              {dashboardTheme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            </button>
 
             <button
               type="button"
               onClick={() => setActiveTab('bulk_pricing')}
-              className={`px-3.5 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 transition-all cursor-pointer shadow-sm active:scale-95 ${
+              className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer shadow-xs active:scale-95 ${
                 activeTab === 'bulk_pricing'
-                  ? 'bg-amber-600 text-white'
-                  : 'bg-amber-500 hover:bg-amber-600 text-slate-950 shadow-amber-500/20'
+                  ? 'bg-[#004D95] text-white'
+                  : dashboardTheme === 'dark' ? 'bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700' : 'bg-gray-100 hover:bg-gray-200 text-gray-800 border border-gray-200'
               }`}
               title="تعديل وزيادة/تخفيض أسعار الأصناف والمقاسات دفعة واحدة"
             >
-              <Coins className="w-4 h-4" />
-              <span>⚡ تعديل الأسعار والمقاسات</span>
+              <Coins className="w-4 h-4 text-amber-500" />
+              <span className="hidden sm:inline">تعديل الأسعار</span>
             </button>
 
             <button
               type="button"
               onClick={onClose}
-              className="bg-gray-100 hover:bg-gray-200 text-charcoal px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer border border-gray-300 active:scale-95 shadow-2xs"
+              className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer border active:scale-95 shadow-2xs ${
+                dashboardTheme === 'dark' ? 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700' : 'bg-white hover:bg-gray-50 text-gray-800 border-gray-200'
+              }`}
               title="العودة لتصفح متجر موربيدو الرئيسي"
             >
-              <Store className="w-4 h-4 text-primary" />
+              <Store className="w-4 h-4 text-[#004D95] dark:text-sky-400" />
               <span className="hidden sm:inline">العودة للمتجر</span>
             </button>
           </div>
         </header>
 
         {/* Tab Content Canvas */}
-        <div className="overflow-y-auto p-4 sm:p-6 lg:p-8 flex-1 bg-[#F8FAFC]">
+        <div className={`overflow-y-auto p-4 sm:p-6 lg:p-8 flex-1 transition-colors ${
+          dashboardTheme === 'dark' ? 'bg-[#0B1120]' : 'bg-[#F8FAFC]'
+        }`}>
 
           {/* TAB 0: ANALYTICS (التقارير والأرباح) */}
           {activeTab === 'analytics' && (
@@ -2988,14 +3315,14 @@ ${itemsText}
 
               {/* Header */}
               <div className="bg-gradient-to-l from-primary/10 to-transparent p-5 rounded-2xl border-r-4 border-primary">
-                <h3 className="text-base sm:text-lg font-black text-charcoal">📊 تقارير المبيعات وتحليلات الأرباح</h3>
+                <h3 className="text-base sm:text-lg font-black text-charcoal">📊 المبيعات</h3>
                 <p className="text-xs text-muted-gray mt-1">
                   تتبع إحصائيات متجرك، ومصادر الدخل، والمحافظات والمنتجات الأكثر مبيعاً بدقة ولحظياً.
                 </p>
               </div>
 
-              {/* Enhanced KPI Cards Grid (الطلبات المطلوبة، الملغاة، الناجحة، وصافي الأرباح) */}
-              <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
+              {/* Enhanced KPI Cards Grid (الطلبات المطلوبة، الملغاة، الناجحة، أرباح الأونلاين، وصافي الأرباح) */}
+              <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7 gap-3">
                 {/* 1. Total Orders Requested (كام أوردر اتطلب) */}
                 <div className="bg-white p-4 rounded-2xl border-2 border-blue-100 shadow-sm flex flex-col justify-between hover:border-blue-300 transition-all">
                   <div className="flex justify-between items-start">
@@ -3068,7 +3395,25 @@ ${itemsText}
                   </div>
                 </div>
 
-                {/* 5. Gross Total Revenue (المبيعات الكلية) */}
+                {/* 5. Real Online Profits Card (أرباح الأونلاين الحقيقية) */}
+                <div className="bg-gradient-to-br from-emerald-50 to-teal-50/80 p-4 rounded-2xl border-2 border-teal-300 shadow-sm flex flex-col justify-between hover:border-teal-500 hover:shadow-md transition-all relative overflow-hidden">
+                  <div className="flex justify-between items-start">
+                    <span className="p-2 bg-teal-600 text-white rounded-xl shadow-xs">
+                      <CreditCard className="w-5 h-5" />
+                    </span>
+                    <span className="text-[10px] font-black text-teal-900 bg-teal-100/90 px-2 py-0.5 rounded-full border border-teal-200">
+                      💳 أونلاين حقيقي
+                    </span>
+                  </div>
+                  <div className="mt-3">
+                    <p className="text-lg sm:text-xl font-black text-teal-900 font-mono">{onlineRealProfit.toLocaleString('ar-EG')} <span className="text-xs font-sans font-bold text-teal-700">ج.م</span></p>
+                    <p className="text-[10px] font-extrabold text-teal-700 mt-1 flex items-center gap-1">
+                      <span>💎 أرباح الأون لاين الحقيقية</span>
+                    </p>
+                  </div>
+                </div>
+
+                {/* 6. Gross Total Revenue (المبيعات الكلية) */}
                 <div className="bg-white p-4 rounded-2xl border-2 border-gray-200 shadow-sm flex flex-col justify-between hover:border-primary/40 transition-all">
                   <div className="flex justify-between items-start">
                     <span className="p-2 bg-gray-50 text-primary rounded-xl">
@@ -3084,7 +3429,7 @@ ${itemsText}
                   </div>
                 </div>
 
-                {/* 6. Net Revenue after cancellations (صافي المبيعات بدون الملغي) */}
+                {/* 7. Net Revenue after cancellations (صافي المبيعات بدون الملغي) */}
                 <div className="bg-white p-4 rounded-2xl border-2 border-purple-100 shadow-sm flex flex-col justify-between hover:border-purple-300 transition-all">
                   <div className="flex justify-between items-start">
                     <span className="p-2 bg-purple-50 text-purple-600 rounded-xl">
@@ -3102,6 +3447,163 @@ ${itemsText}
                   </div>
                 </div>
               </div>
+
+              {/* Dedicated Online Profits Real-Time Dashboard Card */}
+              <div className="bg-gradient-to-r from-teal-900 via-emerald-950 to-slate-900 text-white p-5 rounded-2xl shadow-md border border-teal-700/50 space-y-4">
+                <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-teal-800/60 pb-3">
+                  <div className="flex items-center gap-3">
+                    <div className="p-2.5 bg-teal-500/20 text-teal-300 rounded-xl border border-teal-500/40">
+                      <CreditCard className="w-6 h-6" />
+                    </div>
+                    <div>
+                      <h4 className="font-black text-sm sm:text-base text-white flex items-center gap-2">
+                        <span>💎 أرباح الأونلاين الحقيقية المسددة فعلياً (Confirmed Paid Profits)</span>
+                      </h4>
+                      <p className="text-xs text-teal-200/80 mt-0.5">
+                        الأموال المسددة فعلياً في حساب فواتيرك مع إمكانية المطابقة الدقيقة وتحديد الطلبات التجريبية.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={handleSyncFawaterk}
+                      disabled={isSyncingFawaterk}
+                      className="bg-emerald-600 hover:bg-emerald-500 active:scale-95 disabled:opacity-50 text-white text-xs font-black px-4 py-2 rounded-xl border border-emerald-400/50 transition-all flex items-center gap-2 cursor-pointer shadow-md"
+                      title="مزامنة حقيقية موحدة وتدقيق كافة العمليات مع سيرفر فواتيرك الرسمي مباشرة"
+                    >
+                      <RefreshCw className={`w-4 h-4 ${isSyncingFawaterk ? 'animate-spin' : ''}`} />
+                      <span>{isSyncingFawaterk ? 'جاري المزامنة مع فواتيرك...' : '🔄 مزامنة وتوحيد رصيد فواتيرك Live'}</span>
+                    </button>
+
+                    <div className="flex items-center gap-2 bg-teal-800/60 border border-teal-600/50 px-3 py-1.5 rounded-xl">
+                      <span className="text-xs text-teal-200">نسبة نجاح السداد:</span>
+                      <strong className="text-xs font-black text-emerald-300 font-mono">{onlineSuccessRate}%</strong>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
+                  <div className="bg-white/10 backdrop-blur-xs p-3 rounded-xl border border-white/10">
+                    <span className="text-[11px] text-teal-200 block font-bold">💰 صافي الأرباح المسددة بجد:</span>
+                    <p className="text-lg sm:text-xl font-black text-emerald-300 font-mono mt-1">
+                      {paidOnlineRealProfit.toLocaleString('ar-EG')} <span className="text-xs text-teal-100 font-sans">ج.م</span>
+                    </p>
+                    <span className="text-[10px] text-teal-300/80 block mt-0.5">
+                      {fawaterkLiveStats ? `متصل مع ${fawaterkLiveStats.vendorKey} ✅` : 'مسدد ومؤكد في فواتيرك'}
+                    </span>
+                  </div>
+
+                  <div className="bg-white/10 backdrop-blur-xs p-3 rounded-xl border border-white/10">
+                    <span className="text-[11px] text-teal-200 block font-bold">✅ العمليات المسددة بالكامل:</span>
+                    <p className="text-lg sm:text-xl font-black text-white font-mono mt-1">
+                      {paidOnlineCount} <span className="text-xs text-teal-100 font-sans">عملية ناجحة</span>
+                    </p>
+                    <span className="text-[10px] text-teal-300/80 block mt-0.5">
+                      {fawaterkLastSyncedAt ? `آخر فحص: ${fawaterkLastSyncedAt}` : `تم تسليم ${onlineDeliveredCount} منها`}
+                    </span>
+                  </div>
+
+                  <div className="bg-white/10 backdrop-blur-xs p-3 rounded-xl border border-white/10">
+                    <span className="text-[11px] text-amber-200 block font-bold">⏳ محاولات لم تُسدد بالبوابة:</span>
+                    <p className="text-lg sm:text-xl font-black text-amber-300 font-mono mt-1">
+                      {unpaidOnlineCount} <span className="text-xs text-amber-100 font-sans">طلب معلق</span>
+                    </p>
+                    <span className="text-[10px] text-amber-300/80 block mt-0.5">بقيمة {unpaidOnlineRevenue.toLocaleString('ar-EG')} ج.م (لم تُدفع)</span>
+                  </div>
+
+                  <div className="bg-white/10 backdrop-blur-xs p-3 rounded-xl border border-white/10">
+                    <span className="text-[11px] text-teal-200 block font-bold">💳 قنوات الدفع النشطة:</span>
+                    <p className="text-xs font-bold text-sky-300 mt-1 line-clamp-1">
+                      {fawaterkLiveStats?.paymentMethods?.length ? fawaterkLiveStats.paymentMethods.map(m => m.name_ar).join(' • ') : 'فيزا • فوري • محافظ • أمان • بساطة'}
+                    </p>
+                    <span className="text-[10px] text-teal-300/80 block mt-0.5">بوابة فواتيرك مفعلة وجاهزة</span>
+                  </div>
+                </div>
+
+                {/* Collapsible Order Reconciler Toggle */}
+                <div className="pt-2 border-t border-teal-800/60 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
+                  <span className="text-xs text-teal-200/90">
+                    💡 هل ترغب في تدقيق كل طلب أونلاين وتحديد إذا كان مدفوعاً بجد أو أوردر تجريبي؟
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowOnlineAuditTable(!showOnlineAuditTable)}
+                    className="text-xs font-black text-emerald-300 hover:text-white bg-teal-800/80 hover:bg-teal-700 px-3 py-1 rounded-xl transition-all flex items-center gap-1 cursor-pointer"
+                  >
+                    <span>{showOnlineAuditTable ? '▲ إخفاء جدول التدقيق' : '🔍 فتح جدول تدقيق ومطابقة فواتير الأونلاين'}</span>
+                  </button>
+                </div>
+
+                {/* Collapsible Online Orders Audit Table */}
+                {showOnlineAuditTable && (
+                  <div className="bg-slate-950/80 p-4 rounded-xl border border-teal-700/50 space-y-3 animate-in fade-in duration-300">
+                    <div className="flex justify-between items-center text-xs border-b border-slate-800 pb-2">
+                      <span className="font-black text-teal-300">📋 قائمة كافة طلبات الدفع الإلكتروني بالمتجر:</span>
+                      <span className="text-slate-400">اضغط على الزر بجانب أي طلب لتبديل حالته فوراً</span>
+                    </div>
+
+                    {orders.filter(o => o.paymentMethod === 'fawaiterk' || o.paymentStatus === 'paid').length === 0 ? (
+                      <p className="text-xs text-slate-400 text-center py-4">لا توجد أي طلبات أونلاين مسجلة حتى الآن.</p>
+                    ) : (
+                      <div className="overflow-x-auto max-h-60 overflow-y-auto">
+                        <table className="w-full text-xs text-right border-collapse">
+                          <thead>
+                            <tr className="border-b border-slate-800 text-slate-400">
+                              <th className="p-2">رقم الطلب</th>
+                              <th className="p-2">العميل</th>
+                              <th className="p-2">المبلغ</th>
+                              <th className="p-2">تاريخ الطلب</th>
+                              <th className="p-2">الحالة في فواتيرك</th>
+                              <th className="p-2 text-center">الإجراء</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {orders.filter(o => o.paymentMethod === 'fawaiterk' || o.paymentStatus === 'paid').map(o => {
+                              const isPaid = o.paymentStatus === 'paid';
+                              return (
+                                <tr key={o.id} className="border-b border-slate-900 hover:bg-slate-900/50">
+                                  <td className="p-2 font-mono font-bold text-teal-300">#{o.id}</td>
+                                  <td className="p-2">{o.customerName} ({o.phone})</td>
+                                  <td className="p-2 font-mono font-bold text-emerald-400">{(o.total || 0).toLocaleString('ar-EG')} ج.م</td>
+                                  <td className="p-2 text-slate-400">{o.createdAt ? new Date(o.createdAt).toLocaleDateString('ar-EG') : 'اليوم'}</td>
+                                  <td className="p-2">
+                                    {isPaid ? (
+                                      <span className="bg-emerald-500/20 text-emerald-300 px-2 py-0.5 rounded text-[10px] font-bold">
+                                        ✅ مسدد فعلياً
+                                      </span>
+                                    ) : (
+                                      <span className="bg-amber-500/20 text-amber-300 px-2 py-0.5 rounded text-[10px] font-bold">
+                                        ⏳ غير مسدد / معلق
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td className="p-2 text-center">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleToggleOrderPaidStatus(o.id, o.paymentStatus)}
+                                      className={`px-2.5 py-1 rounded text-[10px] font-black cursor-pointer transition-all active:scale-95 ${
+                                        isPaid
+                                          ? 'bg-red-900/60 hover:bg-red-800 text-red-200'
+                                          : 'bg-emerald-800 hover:bg-emerald-700 text-emerald-100'
+                                      }`}
+                                    >
+                                      {isPaid ? '🧪 تحويل لتجريبي / غير مسدد' : '✅ تأكيد كسداد حقيقي'}
+                                    </button>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+
 
               {/* Order Status & Cancellation Distribution Funnel Card */}
               <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-sm space-y-4">
@@ -5623,10 +6125,10 @@ ${itemsText}
                       <div className="bg-white p-4 rounded-xl border border-emerald-200 space-y-2 text-right shadow-sm">
                         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 border-b border-emerald-50 pb-2">
                           <label className="text-xs sm:text-sm font-black text-emerald-950 flex items-center gap-1.5">
-                            <span>🎯 اختيار وتخصيص القسم / صفحة المراتب التي ينتمي لها هذا الملف:</span>
+                            <span>🎯 اختيار وتخصيص القسم / الصفحة المستهدفة لهذا الملف (مراتب / مخدات / مفروشات):</span>
                           </label>
                           <span className="text-[10px] bg-emerald-100 text-emerald-800 font-bold px-2 py-0.5 rounded-full">
-                            {excelTargetCategory === 'auto' ? 'تلقائي حسب كولوم الإكسل' : 'قسم مخصص ثابت'}
+                            {excelTargetCategory === 'auto' ? 'تلقائي حسب محتوى الملف' : 'قسم مخصص ثابت'}
                           </span>
                         </div>
 
@@ -5638,26 +6140,65 @@ ${itemsText}
                                 const newCat = e.target.value;
                                 setExcelTargetCategory(newCat);
                                 if (excelPreviewList.length > 0 && newCat !== 'auto') {
-                                  setExcelPreviewList(prev => prev.map(p => ({
-                                    ...p,
-                                    category: newCat as any
-                                  })));
+                                  setExcelPreviewList(prev => prev.map(p => {
+                                    let cat: Product['category'] = 'mattresses';
+                                    let tag: string | undefined = p.tag;
+                                    if (newCat === 'mattresses_pocket') {
+                                      cat = 'mattresses';
+                                      tag = 'سوست منفصلة';
+                                    } else if (newCat === 'mattresses_connected') {
+                                      cat = 'mattresses';
+                                      tag = 'سوست متصلة';
+                                    } else if (newCat === 'mattresses_medical') {
+                                      cat = 'mattresses';
+                                      tag = 'مرتبة طبية';
+                                    } else if (newCat === 'pillows') {
+                                      cat = 'pillows';
+                                    } else if (newCat === 'bedding') {
+                                      cat = 'bedding';
+                                    } else if (newCat === 'best-sellers') {
+                                      cat = 'best-sellers';
+                                    }
+                                    return {
+                                      ...p,
+                                      category: cat,
+                                      tag: tag || p.tag
+                                    };
+                                  }));
                                 }
                               }}
                               className="w-full bg-emerald-50/60 border border-emerald-300 rounded-xl px-3.5 py-2 text-xs font-extrabold text-emerald-950 focus:ring-2 focus:ring-emerald-600 focus:outline-none cursor-pointer text-right shadow-inner"
                             >
-                              <option value="auto">🌐 القراءة التلقائية للقسم من عمود الإكسل</option>
-                              <option value="mattresses">🛏️سوست منفصله  (mattresses)</option>
-                              <option value="pillows">🛌 متصله  (pillows)</option>
-                              <option value="bedding">🧵 طبيه (bedding)</option>
+                              <option value="auto">🌐 القراءة والتوزيع التلقائي الذكي من الملف (تلقائي)</option>
+                              <optgroup label="🛏️ أقسام وأنواع المراتب">
+                                <option value="mattresses_pocket">🛏️ مراتب سوست منفصلة (Pocket Springs)</option>
+                                <option value="mattresses_connected">🛏️ مراتب سوست متصلة (Connected Springs)</option>
+                                <option value="mattresses_medical">🛏️ مراتب طبية وإسفنج مضغوط (Medical Foam)</option>
+                                <option value="mattresses">🛏️ مراتب عامة (Mattresses)</option>
+                              </optgroup>
+                              <optgroup label="🛌 المخدات والمفروشات">
+                                <option value="pillows">🛌 مخدات ووسائد طبية (Pillows)</option>
+                                <option value="bedding">🧵 مفروشات وملايات وألحفة (Bedding)</option>
+                                <option value="best-sellers">⭐ قسم الأكثر مبيعاً ورواجاً (Best Sellers)</option>
+                              </optgroup>
                             </select>
                           </div>
 
                           <div className="flex items-center text-xs text-emerald-800 font-medium bg-emerald-50/30 p-2.5 rounded-xl border border-emerald-100/60">
                             <span>
                               💡 {excelTargetCategory === 'auto'
-                                ? 'سيتم اعتماد قسم كل منتج حسب القيمة المكتوبة داخل كولوم "القسم" بالملف.'
-                                : 'ممتاز! سيتم إسناد كافة المنتجات المرفوقة في هذا الملف مباشرة لهذا القسم المختار.'}
+                                ? 'سيتم التعرف على نوع وقسم كل منتج تلقائياً (سوست منفصلة / متصلة / طبية / مخدات / مفروشات).'
+                                : excelTargetCategory === 'mattresses_pocket'
+                                ? 'ممتاز! سيتم إسناد كافة المنتجات لقسم مراتب السوست المنفصلة وتصنيفها بها.'
+                                : excelTargetCategory === 'mattresses_connected'
+                                ? 'ممتاز! سيتم إسناد كافة المنتجات لقسم مراتب السوست المتصلة وتصنيفها بها.'
+                                : excelTargetCategory === 'mattresses_medical'
+                                ? 'ممتاز! سيتم إسناد كافة المنتجات لقسم المراتب الطبية والإسفنج المضغوط.'
+                                : excelTargetCategory === 'pillows'
+                                ? 'ممتاز! سيتم إسناد كافة المنتجات لقسم المخدات والوسائد الطبية.'
+                                : excelTargetCategory === 'bedding'
+                                ? 'ممتاز! سيتم إسناد كافة المنتجات لقسم المفروشات والملايات والألحفة.'
+                                : 'ممتاز! سيتم إسناد كافة المنتجات المرفوعة في هذا الملف مباشرة لهذا القسم المختار.'}
                             </span>
                           </div>
                         </div>
@@ -5669,20 +6210,25 @@ ${itemsText}
                         {/* Guidance Guide Card */}
                         <div className="md:col-span-1 bg-white p-4 rounded-xl border border-emerald-100 space-y-3 text-xs leading-relaxed">
                           <h5 className="font-bold text-emerald-900 flex items-center gap-1 justify-end">
-                            <AlertTriangle className="w-4 h-4 text-emerald-600" />
-                            <span>تعليمات تنسيق ملف الإكسل:</span>
+                            <Sparkles className="w-4 h-4 text-emerald-600" />
+                            <span>نظام الاستيراد الذكي والمرن:</span>
                           </h5>
-                          <ul className="space-y-1.5 text-right text-gray-700 list-disc list-inside">
-                            <li><strong>اسم المنتج:</strong> الاسم المعروض للمشتري.</li>
-                            <li><strong>القسم:</strong> (مراتب / مخدات / مفروشات).</li>
-                            <li><strong>السعر:</strong> السعر الحالي (رقم بالإنجليزية أو العربية).</li>
-                            <li><strong>السعر القديم:</strong> السعر قبل الخصم (اختياري).</li>
-                            <li><strong>الضمان:</strong> مدة الضمان (مثال: ضمان ١٠ سنوات).</li>
-                            <li><strong>رابط الصورة:</strong> رابط مباشر ومفتوح لصورة المنتج.</li>
-                            <li><strong>المقاسات والأسعار:</strong> اكتب المقاس متبوعاً بنقطتين ثم السعر وافصل بـ <code className="bg-emerald-50 text-emerald-700 px-1 py-0.5 rounded">|</code>.
-                              <p className="text-[10px] text-muted-gray mt-1 leading-snug">
-                                مثال: <code className="bg-emerald-50/80 text-emerald-800 font-mono text-[10px] px-1 rounded block mt-0.5 dir-ltr text-left">160x200: 4500 | 180x200: 5200</code>
-                              </p>
+                          <ul className="space-y-2 text-right text-gray-700 text-xs">
+                            <li className="flex items-start gap-1.5 justify-end">
+                              <span><strong>توافق شامل:</strong> يقبل أي ملف (Excel / CSV / JSON) بأي ترتيب للأعمدة وبأي لغة (عربي أو إنجليزي).</span>
+                              <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                            </li>
+                            <li className="flex items-start gap-1.5 justify-end">
+                              <span><strong>التعرف التلقائي:</strong> يتعرف بذكاء على أسماء الأعمدة المرادفة (مثل: السعر، السعر بعد، السعر الحالي، Price، Cost).</span>
+                              <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                            </li>
+                            <li className="flex items-start gap-1.5 justify-end">
+                              <span><strong>دمج المقاسات المتعددة:</strong> إذا كانت المقاسات في أسطر منفصلة بنفس اسم المنتج، يقوم بدمجها تلقائياً كمنتج واحد بمقاسات متعددة!</span>
+                              <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                            </li>
+                            <li className="flex items-start gap-1.5 justify-end">
+                              <span><strong>القيم الافتراضية الذكية:</strong> يملأ الصور والضمان والأقسام تلقائياً إذا كانت مفقودة.</span>
+                              <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
                             </li>
                           </ul>
                         </div>
@@ -5692,15 +6238,15 @@ ${itemsText}
                           <input
                             ref={excelInputRef}
                             type="file"
-                            accept=".xlsx, .xls, .csv"
+                            accept=".xlsx, .xls, .csv, .tsv, .json"
                             onChange={handleExcelUpload}
                             className="hidden"
                           />
                           {isParsingExcel ? (
                             <div className="flex flex-col items-center justify-center space-y-3 py-4 text-center animate-in fade-in">
                               <RefreshCw className="w-12 h-12 text-emerald-600 animate-spin" />
-                              <p className="font-black text-emerald-900 text-sm sm:text-base">جاري قراءة وتحليل ملف الإكسل...</p>
-                              <p className="text-xs text-emerald-700 font-medium">يرجى الانتظار ثوانٍ معدودة لاستخراج كافة المنتجات والمقاسات من الملف</p>
+                              <p className="font-black text-emerald-900 text-sm sm:text-base">جاري قراءة وتحليل ملف المنتجات الذكي...</p>
+                              <p className="text-xs text-emerald-700 font-medium">يرجى الانتظار ثوانٍ معدودة لمطابقة واستخراج كافة المنتجات والمقاسات من الملف</p>
                             </div>
                           ) : (
                             <div className="flex flex-col items-center justify-center space-y-3">
@@ -5708,8 +6254,8 @@ ${itemsText}
                                 <UploadCloud className="w-8 h-8 animate-pulse" />
                               </div>
                               <div>
-                                <h4 className="font-black text-emerald-950 text-sm sm:text-base">رفع ملف المنتجات الجماعي (Excel / CSV)</h4>
-                                <p className="text-xs text-emerald-700 font-medium mt-1">يدعم الملفات الكبيرة والصغيرة دون حد أقصى للأسطر</p>
+                                <h4 className="font-black text-emerald-950 text-sm sm:text-base">رفع ملف المنتجات الذكي (Excel / CSV / JSON)</h4>
+                                <p className="text-xs text-emerald-700 font-medium mt-1">يقبل أي ملف بأي صيغة أو أسماء أعمدة مختلفة بدون شروط معقدة</p>
                               </div>
 
                               <button
@@ -5718,7 +6264,7 @@ ${itemsText}
                                 className="bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white font-black text-xs sm:text-sm px-6 py-3 rounded-xl shadow-lg shadow-emerald-600/25 transition-all flex items-center gap-2 cursor-pointer mt-1"
                               >
                                 <UploadCloud className="w-4 h-4" />
-                                <span>اضغط هنا لاختيار ملف الإكسل ورفعه الآن 📂</span>
+                                <span>اضغط هنا لاختيار الملف ورفعه الآن 📂</span>
                               </button>
                             </div>
                           )}
@@ -6527,7 +7073,7 @@ ${itemsText}
                           <th className="p-3">القسم</th>
                           <th className="p-3">نوع السعر / المقاس</th>
                           <th className="p-3 text-center">السعر الحالي</th>
-                          <th className="p-3 text-center">السعر الجديد المقترح</th>
+                          <th className="p-3 text-center">السعر بعد</th>
                           <th className="p-3 text-center">الفارق</th>
                         </tr>
                       </thead>

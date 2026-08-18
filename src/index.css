@@ -114,3 +114,197 @@ body {
   }
 }
 
+/* ==========================================================
+   ADMIN DASHBOARD ULTRA-PREMIUM THEME & TYPOGRAPHY SYSTEM
+   ========================================================== */
+.admin-dashboard-container {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+/* --- LIGHT MODE REFINEMENTS --- */
+.admin-dashboard-container.admin-light {
+  color: #0F172A;
+}
+
+.admin-dashboard-container.admin-light h1,
+.admin-dashboard-container.admin-light h2,
+.admin-dashboard-container.admin-light h3,
+.admin-dashboard-container.admin-light h4,
+.admin-dashboard-container.admin-light strong {
+  color: #0F172A;
+}
+
+.admin-dashboard-container.admin-light .text-muted-gray,
+.admin-dashboard-container.admin-light .text-gray-500,
+.admin-dashboard-container.admin-light .text-gray-400 {
+  color: #475569;
+}
+
+.admin-dashboard-container.admin-light input,
+.admin-dashboard-container.admin-light select,
+.admin-dashboard-container.admin-light textarea {
+  color: #0F172A;
+  background-color: #FFFFFF;
+  border-color: #CBD5E1;
+}
+
+.admin-dashboard-container.admin-light input:focus,
+.admin-dashboard-container.admin-light select:focus,
+.admin-dashboard-container.admin-light textarea:focus {
+  border-color: #004D95;
+  outline: 2px solid rgba(0, 77, 149, 0.15);
+}
+
+/* --- DARK MODE ULTRA-PREMIUM CONTRAST --- */
+.admin-dashboard-container.admin-dark,
+.admin-dashboard-container.dark {
+  color: #F8FAFC;
+  background-color: #0B1120;
+}
+
+/* Headings & Texts in Dark Mode */
+.admin-dashboard-container.admin-dark h1,
+.admin-dashboard-container.admin-dark h2,
+.admin-dashboard-container.admin-dark h3,
+.admin-dashboard-container.admin-dark h4,
+.admin-dashboard-container.admin-dark strong,
+.admin-dashboard-container.admin-dark .text-charcoal,
+.admin-dashboard-container.admin-dark .text-gray-900,
+.admin-dashboard-container.admin-dark .text-gray-800,
+.admin-dashboard-container.admin-dark .text-gray-700,
+.admin-dashboard-container.admin-dark .text-slate-900,
+.admin-dashboard-container.admin-dark .text-slate-800 {
+  color: #F8FAFC !important;
+}
+
+.admin-dashboard-container.admin-dark p,
+.admin-dashboard-container.admin-dark .text-muted-gray,
+.admin-dashboard-container.admin-dark .text-gray-600,
+.admin-dashboard-container.admin-dark .text-gray-500,
+.admin-dashboard-container.admin-dark .text-slate-600,
+.admin-dashboard-container.admin-dark .text-slate-500 {
+  color: #94A3B8 !important;
+}
+
+.admin-dashboard-container.admin-dark .text-gray-400,
+.admin-dashboard-container.admin-dark .text-slate-400 {
+  color: #CBD5E1 !important;
+}
+
+/* Cards & Surfaces in Dark Mode */
+.admin-dashboard-container.admin-dark .bg-white {
+  background-color: #1E293B !important;
+  color: #F8FAFC !important;
+  border-color: #334155 !important;
+}
+
+.admin-dashboard-container.admin-dark .bg-gray-50,
+.admin-dashboard-container.admin-dark .bg-slate-50,
+.admin-dashboard-container.admin-dark .bg-zinc-50 {
+  background-color: #0F172A !important;
+  color: #F1F5F9 !important;
+  border-color: #334155 !important;
+}
+
+.admin-dashboard-container.admin-dark .bg-gray-100,
+.admin-dashboard-container.admin-dark .bg-slate-100 {
+  background-color: #334155 !important;
+  color: #F8FAFC !important;
+  border-color: #475569 !important;
+}
+
+.admin-dashboard-container.admin-dark .bg-blue-50,
+.admin-dashboard-container.admin-dark .bg-sky-50,
+.admin-dashboard-container.admin-dark .bg-sky-50\/80 {
+  background-color: rgba(15, 23, 42, 0.95) !important;
+  border-color: #0284C7 !important;
+  color: #F8FAFC !important;
+}
+
+.admin-dashboard-container.admin-dark .bg-emerald-50,
+.admin-dashboard-container.admin-dark .bg-green-50 {
+  background-color: rgba(6, 78, 59, 0.3) !important;
+  border-color: #059669 !important;
+  color: #6EE7B7 !important;
+}
+
+.admin-dashboard-container.admin-dark .bg-amber-50,
+.admin-dashboard-container.admin-dark .bg-yellow-50 {
+  background-color: rgba(120, 53, 15, 0.3) !important;
+  border-color: #D97706 !important;
+  color: #FCD34D !important;
+}
+
+.admin-dashboard-container.admin-dark .bg-red-50,
+.admin-dashboard-container.admin-dark .bg-rose-50 {
+  background-color: rgba(136, 19, 55, 0.3) !important;
+  border-color: #E11D48 !important;
+  color: #FDA4AF !important;
+}
+
+/* Borders in Dark Mode */
+.admin-dashboard-container.admin-dark .border-gray-100,
+.admin-dashboard-container.admin-dark .border-gray-200,
+.admin-dashboard-container.admin-dark .border-gray-300,
+.admin-dashboard-container.admin-dark .border-slate-100,
+.admin-dashboard-container.admin-dark .border-slate-200,
+.admin-dashboard-container.admin-dark .border-slate-300 {
+  border-color: #334155 !important;
+}
+
+/* Form Controls & Inputs in Dark Mode */
+.admin-dashboard-container.admin-dark input,
+.admin-dashboard-container.admin-dark select,
+.admin-dashboard-container.admin-dark textarea {
+  background-color: #0F172A !important;
+  color: #FFFFFF !important;
+  border-color: #475569 !important;
+}
+
+.admin-dashboard-container.admin-dark input::placeholder,
+.admin-dashboard-container.admin-dark textarea::placeholder {
+  color: #64748B !important;
+}
+
+.admin-dashboard-container.admin-dark input:focus,
+.admin-dashboard-container.admin-dark select:focus,
+.admin-dashboard-container.admin-dark textarea:focus {
+  border-color: #38BDF8 !important;
+  outline: 2px solid rgba(56, 189, 248, 0.25) !important;
+}
+
+/* Tables in Dark Mode */
+.admin-dashboard-container.admin-dark table thead th,
+.admin-dashboard-container.admin-dark table th {
+  background-color: #0F172A !important;
+  color: #94A3B8 !important;
+  border-color: #334155 !important;
+}
+
+.admin-dashboard-container.admin-dark table tbody tr {
+  border-color: #334155 !important;
+}
+
+.admin-dashboard-container.admin-dark table tbody tr:hover {
+  background-color: rgba(51, 65, 85, 0.4) !important;
+}
+
+.admin-dashboard-container.admin-dark table td {
+  color: #F8FAFC !important;
+  border-color: #334155 !important;
+}
+
+/* Scrollbars inside Admin Dashboard */
+.admin-dashboard-container.admin-dark ::-webkit-scrollbar-track {
+  background: #0B1120;
+}
+.admin-dashboard-container.admin-dark ::-webkit-scrollbar-thumb {
+  background: #334155;
+  border-radius: 6px;
+}
+.admin-dashboard-container.admin-dark ::-webkit-scrollbar-thumb:hover {
+  background: #475569;
+}
+

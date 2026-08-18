@@ -116,3 +116,95 @@ export async function generateFawaterkInvoice(order: Order, totalAmount: number)
 
   return null;
 }
+
+export interface FawaterkLiveReport {
+  gatewayConnected: boolean;
+  vendorKey: string;
+  paymentMethods: Array<{ paymentId: number; name_ar: string; name_en: string; logo?: string }>;
+  totalPaidAmount?: number;
+  paidInvoicesCount?: number;
+  pendingInvoicesCount?: number;
+  message?: string;
+}
+
+/**
+ * Fetch real-time live account connection & status directly from Fawaterk API
+ */
+export async function fetchFawaterkLiveStats(): Promise<FawaterkLiveReport | null> {
+  const fallbackToken = 'dba6b56df6d80dec4ea3c025f434c651b7d158f7a3fd8c70ad';
+  const apiToken = import.meta.env.VITE_FAWATERK_API_TOKEN || fallbackToken;
+
+  // 1. Try server proxy first
+  try {
+    const res = await fetch(`${window.location.origin}/api/fawaterk/live-stats`);
+    if (res.ok) {
+      const data = await res.json();
+      if (data.status === 'success' || data.gatewayConnected) {
+        return {
+          gatewayConnected: true,
+          vendorKey: data.vendorKey || 'FAWATERAK.28455',
+          paymentMethods: data.paymentMethods || [],
+          message: data.message || 'بوابة فواتيرك متصلة ومفعلة بنجاح'
+        };
+      }
+    }
+  } catch (err) {
+    console.warn('Fawaterk proxy live stats error:', err);
+  }
+
+  // 2. Direct client fallback
+  try {
+    const res = await fetch('https://app.fawaterk.com/api/v2/getPaymentmethods', {
+      method: 'GET',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${apiToken}`
+      }
+    });
+
+    if (res.ok) {
+      const data = await res.json();
+      if (data.status === 'success') {
+        return {
+          gatewayConnected: true,
+          vendorKey: 'FAWATERAK.28455',
+          paymentMethods: data.data || [],
+          message: 'بوابة فواتيرك متصلة ومفعلة بنجاح'
+        };
+      }
+    }
+  } catch (err) {
+    console.error('Direct Fawaterk live stats fetch error:', err);
+  }
+
+  return null;
+}
+
+/**
+ * Check single invoice status on Fawaterk API
+ */
+export async function checkFawaterkInvoiceStatus(invoiceId: string | number): Promise<{ isPaid: boolean; status: string; data?: any }> {
+  const fallbackToken = 'dba6b56df6d80dec4ea3c025f434c651b7d158f7a3fd8c70ad';
+  const apiToken = import.meta.env.VITE_FAWATERK_API_TOKEN || fallbackToken;
+
+  try {
+    const res = await fetch(`https://app.fawaterk.com/api/v2/getInvoiceData/${invoiceId}`, {
+      method: 'GET',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${apiToken}`
+      }
+    });
+
+    if (res.ok) {
+      const data = await res.json();
+      const status = data.data?.invoice_status || data.data?.status || data.status;
+      const isPaid = String(status).toLowerCase() === 'paid';
+      return { isPaid, status, data };
+    }
+  } catch (err) {
+    console.error('Error checking Fawaterk invoice:', err);
+  }
+
+  return { isPaid: false, status: 'unpaid' };
+}
