@@ -79,4 +79,31 @@ export interface StaffPermissions {
   canManageExcel: boolean;
 }
 
+export interface CustomSizePricingConfig {
+  enabled: boolean;
+  pricingMethod: 'percentage_scale' | 'sqm_rate';
+  customSurchargePercent: number;
+  mattressPricePerSqm: number;
+  beddingPricePerSqm: number;
+  pillowCustomPrice: number;
+  minCustomPrice: number;
+  customSizeNotice: string;
+}
+
+export interface CustomSizeRequest {
+  id: string;
+  customerName: string;
+  phone: string;
+  productName: string;
+  productId: string;
+  category: string;
+  widthCm: number;
+  lengthCm: number;
+  heightCm: number;
+  estimatedPrice: number;
+  notes?: string;
+  createdAt: string;
+}
+
+
 

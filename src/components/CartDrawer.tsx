@@ -1,4 +1,4 @@
-import { X, Trash2, ShoppingBag, Plus, Minus, ShieldCheck, MapPin } from 'lucide-react';
+import { X, Trash2, ShoppingBag, Plus, Minus, ShieldCheck, MapPin, Ruler } from 'lucide-react';
 import { CartItem, ShippingConfig } from '../types';
 import { calculateShippingCost } from '../data';
 
@@ -48,7 +48,7 @@ export default function CartDrawer({
             <ShoppingBag className="w-5 h-5 text-primary" />
             <h2 className="text-lg font-bold text-charcoal">سلة التسوق الخاصة بك</h2>
             <span className="bg-primary/10 text-primary font-bold text-xs px-2.5 py-1 rounded-full">
-              {cartItems.length} منتجات
+              {cartItems.reduce((sum, it) => sum + it.quantity, 0)} قطع
             </span>
           </div>
           <button 
@@ -103,6 +103,8 @@ export default function CartDrawer({
             <div className="space-y-4">
               {cartItems.map((item) => {
                 const uniqueKey = item.product.id + (item.selectedSize ? `-${item.selectedSize}` : '');
+                const isCustom = item.selectedSize?.includes('تفصيل') || item.selectedSize?.includes('خاص');
+
                 return (
                   <div 
                     key={uniqueKey}
@@ -134,15 +136,29 @@ export default function CartDrawer({
                               {item.product.name}
                             </h4>
                             {item.selectedSize && (
-                              <span className="inline-block bg-[#004D95]/10 text-[#004D95] text-[10px] px-1.5 py-0.5 rounded font-black mt-1">
-                                مقاس: {item.selectedSize}
-                              </span>
+                              <div className="mt-1">
+                                <span className={`inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-md font-extrabold ${
+                                  isCustom 
+                                    ? 'bg-amber-100 text-amber-900 border border-amber-300' 
+                                    : 'bg-primary/10 text-primary border border-primary/20'
+                                }`}>
+                                  <Ruler className="w-2.5 h-2.5" />
+                                  <span>{item.selectedSize}</span>
+                                </span>
+                              </div>
                             )}
                           </div>
                         </div>
-                        <p className="text-primary font-bold text-xs sm:text-sm mt-1">
-                          {item.product.price.toLocaleString('ar-EG')} جنيه
-                        </p>
+                        <div className="flex items-center justify-between mt-1.5">
+                          <p className="text-primary font-black text-xs sm:text-sm">
+                            {item.product.price.toLocaleString('ar-EG')} ج.م
+                            {item.quantity > 1 && (
+                              <span className="text-muted-gray text-[10px] font-normal mr-1.5">
+                                (الإجمالي: {(item.product.price * item.quantity).toLocaleString('ar-EG')} ج.م)
+                              </span>
+                            )}
+                          </p>
+                        </div>
                       </div>
 
                       {/* Quantity modifier */}

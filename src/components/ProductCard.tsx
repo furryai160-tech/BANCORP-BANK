@@ -1,11 +1,12 @@
-import { Heart, Eye, Star, ShoppingCart } from 'lucide-react';
+import { Heart, Eye, Star, ShoppingCart, Ruler } from 'lucide-react';
 import { Product } from '../types';
+import { getProductAvailableSizes } from '../data';
 
 interface ProductCardProps {
   key?: string | number;
   product: Product;
-  onAddToCart: (product: Product) => void;
-  onOpenDetails: (product: Product) => void;
+  onAddToCart: (product: Product, quantity?: number, selectedSize?: string) => void;
+  onOpenDetails: (product: Product, size?: string) => void;
   isFavorite: boolean;
   onToggleFavorite: (product: Product) => void;
 }
@@ -21,6 +22,10 @@ export default function ProductCard({
   const discount = product.oldPrice 
     ? Math.round(((product.oldPrice - product.price) / product.oldPrice) * 100) 
     : 0;
+
+  const availableSizes = getProductAvailableSizes(product);
+  const displaySizes = availableSizes.slice(0, 3);
+  const extraSizesCount = availableSizes.length - displaySizes.length;
 
   return (
     <div className="product-card group bg-white rounded-xl shadow-[0_4px_20px_rgba(0,0,0,0.03)] border border-border-light overflow-hidden transition-all duration-300 hover:shadow-[0_12px_32px_rgba(0,0,0,0.08)] hover:-translate-y-1 flex flex-col h-full">
@@ -43,6 +48,12 @@ export default function ProductCard({
           {discount > 0 && (
             <span className="bg-status-discount text-white text-[10px] px-2.5 py-1 rounded-full font-bold shadow-sm">
               خصم {discount}%
+            </span>
+          )}
+          {availableSizes.length > 0 && (
+            <span className="bg-primary/90 backdrop-blur-sm text-white text-[9px] px-2 py-0.5 rounded-full font-bold shadow-sm flex items-center gap-1">
+              <Ruler className="w-2.5 h-2.5" />
+              {availableSizes.length} مقاسات
             </span>
           )}
         </div>
@@ -98,16 +109,59 @@ export default function ProductCard({
           {product.description && (
             <p 
               onClick={() => onOpenDetails(product)}
-              className="text-muted-gray text-xs line-clamp-2 mb-3 cursor-pointer leading-relaxed hover:text-charcoal transition-colors whitespace-pre-line"
+              className="text-muted-gray text-xs line-clamp-2 mb-2 cursor-pointer leading-relaxed hover:text-charcoal transition-colors whitespace-pre-line"
             >
               {product.description}
             </p>
+          )}
+
+          {/* Available Sizes Quick Chips */}
+          {availableSizes.length > 0 && (
+            <div className="mb-3 pt-1 border-t border-gray-100">
+              <div className="flex items-center justify-between mb-1.5">
+                <span className="text-[10px] font-bold text-muted-gray flex items-center gap-1">
+                  <Ruler className="w-3 h-3 text-primary" />
+                  <span>المقاسات المتوفرة:</span>
+                </span>
+                <span className="text-[9px] text-primary font-bold">
+                  {availableSizes.length > 1 ? `يبدأ من ${availableSizes[0].price.toLocaleString('ar-EG')} ج.م` : ''}
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-1">
+                {displaySizes.map((sz) => (
+                  <button
+                    key={sz.size}
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onOpenDetails(product, sz.size);
+                    }}
+                    className="text-[10px] bg-gray-50 hover:bg-primary hover:text-white text-charcoal border border-gray-200 px-2 py-0.5 rounded-md transition-colors font-semibold cursor-pointer"
+                    title={`اختر مقاس ${sz.size} بسعر ${sz.price.toLocaleString('ar-EG')} ج.م`}
+                  >
+                    {sz.size}
+                  </button>
+                ))}
+                {extraSizesCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onOpenDetails(product);
+                    }}
+                    className="text-[10px] bg-primary/10 hover:bg-primary hover:text-white text-primary border border-primary/20 px-1.5 py-0.5 rounded-md transition-colors font-bold cursor-pointer"
+                  >
+                    +{extraSizesCount} مقاسات
+                  </button>
+                )}
+              </div>
+            </div>
           )}
         </div>
 
         <div>
           {/* Prices */}
-          <div className="flex flex-wrap items-baseline gap-2 mb-4 justify-start">
+          <div className="flex flex-wrap items-baseline gap-2 mb-3 justify-start">
             <span className="text-primary font-bold text-base sm:text-lg">
               {product.price.toLocaleString('ar-EG')} جنيه
             </span>
@@ -120,14 +174,22 @@ export default function ProductCard({
 
           {/* Add to Cart Button */}
           <button
-            onClick={() => onAddToCart(product)}
+            onClick={() => {
+              if (availableSizes.length > 0) {
+                // If product has sizes, open details modal so customer can choose or customize size
+                onOpenDetails(product);
+              } else {
+                onAddToCart(product);
+              }
+            }}
             className="w-full bg-primary hover:bg-primary-hover text-white py-2.5 rounded-lg font-bold text-xs sm:text-sm transition-all duration-300 flex items-center justify-center gap-2 shadow-sm hover:shadow active:scale-[0.98] cursor-pointer"
           >
             <ShoppingCart className="w-4 h-4" />
-            إضافة للسلة
+            {availableSizes.length > 0 ? 'اختيار المقاس والطلب' : 'إضافة للسلة'}
           </button>
         </div>
       </div>
     </div>
   );
 }
+

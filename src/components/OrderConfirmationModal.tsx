@@ -294,14 +294,19 @@ export default function OrderConfirmationModal({
                   <div className="pt-2">
                     <span className="text-muted-gray block mb-2 font-bold">المنتجات المطلوبة:</span>
                     <div className="space-y-1.5 max-h-32 overflow-y-auto bg-white p-2 border border-gray-100 rounded-lg">
-                      {submittedOrder.items.map((item) => (
-                        <div key={item.product.id} className="flex justify-between items-center text-xs">
+                      {submittedOrder.items.map((item, idx) => (
+                        <div key={`${item.product?.id || idx}-${item.selectedSize || ''}-${idx}`} className="flex justify-between items-center text-xs">
                           <span className="text-primary font-bold">
-                            {(item.product.price * item.quantity).toLocaleString('ar-EG')} جنيه
+                            {((item.product?.price || 0) * item.quantity).toLocaleString('ar-EG')} جنيه
                           </span>
-                          <span className="text-charcoal line-clamp-1 max-w-[200px]">
-                            {item.product.name} ({item.quantity}×)
-                          </span>
+                          <div className="text-charcoal text-right">
+                            <span className="line-clamp-1 max-w-[200px] font-bold">{item.product?.name} ({item.quantity}×)</span>
+                            {item.selectedSize && (
+                              <span className="block text-[10px] text-[#004D95] font-extrabold">
+                                📐 مقاس: {item.selectedSize}
+                              </span>
+                            )}
+                          </div>
                         </div>
                       ))}
                     </div>
@@ -399,7 +404,6 @@ export default function OrderConfirmationModal({
                           <button
                             type="button"
                             onClick={() => {
-                              onClose();
                               if (onOpenWarranty) {
                                 onOpenWarranty({
                                   productName: mattressItem.product?.name || 'مرتبة موربيدو',
@@ -707,13 +711,18 @@ export default function OrderConfirmationModal({
 
                 {/* Scrolled list of items */}
                 <div className="divide-y divide-gray-200 max-h-56 overflow-y-auto pr-1">
-                  {cartItems.map((item) => (
-                    <div key={item.product.id} className="py-2.5 flex justify-between items-center text-xs">
-                    <span className="text-primary font-bold">
-                      {(item.product.price * item.quantity).toLocaleString('ar-EG')} جنيه
-                    </span>
-                      <div className="text-charcoal font-medium max-w-[150px] truncate">
-                        <span>{item.product.name}</span>
+                  {cartItems.map((item, idx) => (
+                    <div key={`${item.product.id}-${item.selectedSize || ''}-${idx}`} className="py-2.5 flex justify-between items-center text-xs">
+                      <span className="text-primary font-bold">
+                        {(item.product.price * item.quantity).toLocaleString('ar-EG')} جنيه
+                      </span>
+                      <div className="text-charcoal font-medium max-w-[170px] text-right">
+                        <span className="font-bold block">{item.product.name}</span>
+                        {item.selectedSize && (
+                          <span className="inline-block bg-[#004D95]/10 text-[#004D95] text-[10px] px-1.5 py-0.2 rounded font-black my-0.5">
+                            📐 {item.selectedSize}
+                          </span>
+                        )}
                         <span className="text-muted-gray text-[10px] block font-normal">
                           {item.quantity} وحدة × {item.product.price.toLocaleString('ar-EG')} جنيه
                         </span>

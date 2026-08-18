@@ -6,15 +6,16 @@ import {
   TrendingUp, Coins, Percent, Map, Settings, Star, FileSpreadsheet, UploadCloud,
   Check, AlertTriangle, QrCode, Printer, Lock, Unlock, KeyRound, Receipt, FileText, ShieldCheck, Truck, MapPin, Sparkles, Bot, ShieldAlert, Award,
   Users, UserPlus, Smartphone, MessageSquare, Copy, ExternalLink, Calendar, CreditCard, Filter, ArrowUpDown, User, Tag, Layers,
-  Menu, Store, LayoutDashboard, ChevronRight, ChevronLeft, LogOut, Globe, Home
+  Menu, Store, LayoutDashboard, ChevronRight, ChevronLeft, LogOut, Globe, Home, Ruler, Sliders
 } from 'lucide-react';
-import { Product, Order, Coupon, WarrantyRequest, ShippingConfig, StaffPermissions } from '../types';
-import { CATEGORIES, GOVERNORATES, DEFAULT_SHIPPING_CONFIG } from '../data';
-import { getOrdersFromDatabase, getWarrantiesFromDatabase, subscribeToOrders, subscribeToWarranties, updateOrderStatusInSupabase, updateOrderPaymentStatusInSupabase, syncSitePhrasesToSupabase, syncUsersToSupabase, subscribeToUsers, saveUserProfileToSupabase, syncSecurityCredentialsToSupabase, fetchSecurityCredentialsFromSupabase, getCurrentUserSync, deleteWarrantyFromDatabase, saveWarrantyToDatabase, normalizeWarranty, syncTelegramSettingsToSupabase, fetchTelegramSettingsFromSupabase, syncWarrantiesFromOrders, syncProductsToSupabase } from '../lib/supabase';
+import { Product, Order, Coupon, WarrantyRequest, ShippingConfig, StaffPermissions, CustomSizePricingConfig, CustomSizeRequest } from '../types';
+import { CATEGORIES, GOVERNORATES, DEFAULT_SHIPPING_CONFIG, DEFAULT_CUSTOM_SIZE_CONFIG, calculateCustomSizePrice } from '../data';
+import { getOrdersFromDatabase, getWarrantiesFromDatabase, subscribeToOrders, subscribeToWarranties, updateOrderStatusInSupabase, updateOrderPaymentStatusInSupabase, syncSitePhrasesToSupabase, syncUsersToSupabase, subscribeToUsers, saveUserProfileToSupabase, syncSecurityCredentialsToSupabase, fetchSecurityCredentialsFromSupabase, getCurrentUserSync, deleteWarrantyFromDatabase, saveWarrantyToDatabase, normalizeWarranty, syncTelegramSettingsToSupabase, fetchTelegramSettingsFromSupabase, syncWarrantiesFromOrders, syncProductsToSupabase, syncCustomSizeConfigToSupabase, fetchCustomSizeRequestsFromSupabase, setStoreData } from '../lib/supabase';
 import { saveProductsToCache } from '../lib/cache';
 import { sendTelegramTestMessage, TelegramRecipient, DEFAULT_TELEGRAM_TOKEN } from '../lib/telegram';
 import * as XLSX from 'xlsx';
 import QRCode from 'qrcode';
+
 
 function buildProductQrContent(p: Product, sizeName?: string) {
   const serial = p.serialNumber || `MRB-${p.category ? p.category.substring(0, 3).toUpperCase() : 'GEN'}-AUTO`;
@@ -154,6 +155,8 @@ interface AdminDashboardModalProps {
   onUpdateCoupons?: (coupons: Coupon[]) => void;
   shippingConfig?: ShippingConfig;
   onUpdateShippingConfig?: (config: ShippingConfig) => void;
+  customSizeConfig?: CustomSizePricingConfig;
+  onUpdateCustomSizeConfig?: (config: CustomSizePricingConfig) => void;
 }
 
 export default function AdminDashboardModal({
@@ -173,6 +176,8 @@ export default function AdminDashboardModal({
   onUpdateCoupons,
   shippingConfig,
   onUpdateShippingConfig,
+  customSizeConfig,
+  onUpdateCustomSizeConfig,
 }: AdminDashboardModalProps) {
   // User RBAC Management states
   const [usersList, setUsersList] = useState<any[]>(() => {
@@ -258,6 +263,59 @@ export default function AdminDashboardModal({
     setShippingForm(prev => ({ ...prev, rates: newRates }));
     triggerToast('تم ضبط الشحن مجاناً لكافة المحافظات!');
   };
+
+  // Custom Size Pricing Configuration states
+  const [customSizeForm, setCustomSizeForm] = useState<CustomSizePricingConfig>(() => {
+    return customSizeConfig || DEFAULT_CUSTOM_SIZE_CONFIG;
+  });
+  const [customSizeRequests, setCustomSizeRequests] = useState<CustomSizeRequest[]>([]);
+  const [loadingCustomRequests, setLoadingCustomRequests] = useState(false);
+  const [customRequestSearch, setCustomRequestSearch] = useState('');
+
+  // Live Test Calculator for Admin
+  const [testProduct, setTestProduct] = useState<string>(products[0]?.id || '');
+  const [testWidth, setTestWidth] = useState<string>('160');
+  const [testLength, setTestLength] = useState<string>('195');
+  const [testHeight, setTestHeight] = useState<string>('27');
+
+  useEffect(() => {
+    if (customSizeConfig) {
+      setCustomSizeForm(customSizeConfig);
+    }
+  }, [customSizeConfig]);
+
+  useEffect(() => {
+    if (products.length > 0 && !testProduct) {
+      setTestProduct(products[0].id);
+    }
+  }, [products, testProduct]);
+
+  useEffect(() => {
+    const loadRequests = async () => {
+      setLoadingCustomRequests(true);
+      const reqs = await fetchCustomSizeRequestsFromSupabase();
+      setCustomSizeRequests(reqs);
+      setLoadingCustomRequests(false);
+    };
+    loadRequests();
+  }, [isOpen]);
+
+  const handleSaveCustomSizeConfig = async () => {
+    if (onUpdateCustomSizeConfig) {
+      onUpdateCustomSizeConfig(customSizeForm);
+    }
+    await syncCustomSizeConfigToSupabase(customSizeForm);
+    triggerToast('تم حفظ إعدادات وقواعد تسعير المقاسات الخاصة بنجاح! 📐');
+  };
+
+  const handleDeleteCustomRequest = async (reqId: string) => {
+    const updated = customSizeRequests.filter(r => r.id !== reqId);
+    setCustomSizeRequests(updated);
+    localStorage.setItem('morbido_custom_size_requests', JSON.stringify(updated));
+    await setStoreData('custom_size_requests', { items: updated });
+    triggerToast('تم حذف طلب المقاس الخاص بنجاح.');
+  };
+
 
   // Lists
   const [orders, setOrders] = useState<any[]>([]);
@@ -2678,6 +2736,29 @@ ${itemsText}
                 </div>
               </button>
             )}
+
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => { setActiveTab('custom_sizes'); setIsMobileSidebarOpen(false); }}
+                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                  activeTab === 'custom_sizes'
+                    ? 'bg-[#004D95] text-white shadow-md'
+                    : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  <Ruler className={`w-4 h-4 ${activeTab === 'custom_sizes' ? 'text-amber-300' : 'text-amber-400'}`} />
+                  <span>تسعير المقاسات الخاصة والطلبات</span>
+                </div>
+                {customSizeRequests.length > 0 && (
+                  <span className="bg-amber-500/20 text-amber-300 text-[10px] font-mono font-bold px-2 py-0.5 rounded-full">
+                    {customSizeRequests.length}
+                  </span>
+                )}
+              </button>
+            )}
+
 
             {(isAdmin || permissions.canManagePhrases) && (
               <button
@@ -9076,6 +9157,428 @@ ${itemsText}
 
             </div>
           )}
+
+          {/* Tab 13: تسعير المقاسات الخاصة والتفصيل وطلبات العملاء (Custom Sizes Pricing & Requests) */}
+          {activeTab === 'custom_sizes' && isAdmin && (
+            <div className="space-y-6 animate-in fade-in duration-200">
+              
+              {/* Top Banner */}
+              <div className="bg-gradient-to-r from-amber-900 to-amber-950 p-6 rounded-2xl text-white shadow-lg flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+                <div>
+                  <div className="flex items-center gap-2 mb-1">
+                    <Ruler className="w-6 h-6 text-amber-400" />
+                    <h3 className="font-extrabold text-lg sm:text-xl">
+                      تسعير المقاسات المخصصة والتفصيل الخاص
+                    </h3>
+                  </div>
+                  <p className="text-xs sm:text-sm text-amber-200 leading-relaxed max-w-2xl">
+                    حدد طريقة وقواعد احتساب أسعار المقاسات غير المتوفرة تلقائياً في صفحة المنتج، واطلع على طلبات التفصيل الواردة من العملاء عبر البوت.
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={handleSaveCustomSizeConfig}
+                    className="bg-amber-400 hover:bg-amber-300 text-amber-950 font-black px-5 py-2.5 rounded-xl text-xs sm:text-sm transition-all shadow-md hover:shadow-lg flex items-center gap-2 cursor-pointer"
+                  >
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>حفظ إعدادات التسعير</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Grid: Pricing Configuration & Live Test Calculator */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                
+                {/* Left (8 cols): Pricing Rules Settings Form */}
+                <div className="lg:col-span-7 bg-white p-5 sm:p-6 rounded-2xl border border-gray-200 shadow-sm space-y-5">
+                  <div className="flex items-center justify-between border-b pb-3">
+                    <div className="flex items-center gap-2">
+                      <Sliders className="w-5 h-5 text-primary" />
+                      <h4 className="font-extrabold text-sm sm:text-base text-charcoal">
+                        إعدادات معادلة تسعير المقاسات الخاصة
+                      </h4>
+                    </div>
+                    <label className="flex items-center gap-2 text-xs font-bold cursor-pointer text-charcoal bg-gray-50 px-3 py-1.5 rounded-xl border border-gray-200">
+                      <input
+                        type="checkbox"
+                        checked={customSizeForm.enabled}
+                        onChange={(e) => setCustomSizeForm(prev => ({ ...prev, enabled: e.target.checked }))}
+                        className="accent-primary w-4 h-4 rounded cursor-pointer"
+                      />
+                      <span>تفعيل ميزة المقاسات الخاصة بالمتجر</span>
+                    </label>
+                  </div>
+
+                  {/* Pricing Method Selector */}
+                  <div className="space-y-2">
+                    <label className="text-xs font-bold text-gray-700 block">طريقة احتساب سعر المقاس المخصص للعميل:</label>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <button
+                        type="button"
+                        onClick={() => setCustomSizeForm(prev => ({ ...prev, pricingMethod: 'percentage_scale' }))}
+                        className={`p-3 rounded-xl border text-right transition-all cursor-pointer ${
+                          customSizeForm.pricingMethod === 'percentage_scale'
+                            ? 'bg-primary/5 border-primary text-primary ring-2 ring-primary/20 shadow-sm'
+                            : 'bg-gray-50 border-gray-200 text-charcoal hover:bg-gray-100'
+                        }`}
+                      >
+                        <div className="font-extrabold text-xs mb-1">
+                          📐 تناسب المساحة مع أقرب مقاس + هامش تفصيل (موصى به)
+                        </div>
+                        <div className="text-[11px] text-muted-gray leading-relaxed">
+                          يتم احتساب السعر تلقائياً بناءً على نسبة مساحة المقاس المطلوب لمقاس المنتج الأصلي مع إضافة هامش تصنيع.
+                        </div>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setCustomSizeForm(prev => ({ ...prev, pricingMethod: 'sqm_rate' }))}
+                        className={`p-3 rounded-xl border text-right transition-all cursor-pointer ${
+                          customSizeForm.pricingMethod === 'sqm_rate'
+                            ? 'bg-primary/5 border-primary text-primary ring-2 ring-primary/20 shadow-sm'
+                            : 'bg-gray-50 border-gray-200 text-charcoal hover:bg-gray-100'
+                        }`}
+                      >
+                        <div className="font-extrabold text-xs mb-1">
+                          🏷️ سعر محدد وثابت للمتر المربع (م²)
+                        </div>
+                        <div className="text-[11px] text-muted-gray leading-relaxed">
+                          تحديد سعر موحد لكل متر مربع للمراتب والمفروشات لحساب التكلفة بدقة المتر.
+                        </div>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Method Parameters */}
+                  {customSizeForm.pricingMethod === 'percentage_scale' ? (
+                    <div className="p-4 bg-blue-50/60 rounded-xl border border-blue-100 space-y-3">
+                      <div className="flex items-center justify-between">
+                        <label className="text-xs font-bold text-blue-950">
+                          نسبة هامش تفصيل المقاس المخصص (%):
+                        </label>
+                        <span className="text-xs font-black text-primary bg-white px-2 py-0.5 rounded-md border border-blue-200 font-mono">
+                          {customSizeForm.customSurchargePercent}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min="0"
+                        max="50"
+                        step="5"
+                        value={customSizeForm.customSurchargePercent}
+                        onChange={(e) => setCustomSizeForm(prev => ({ ...prev, customSurchargePercent: Number(e.target.value) }))}
+                        className="w-full accent-primary cursor-pointer"
+                      />
+                      <p className="text-[11px] text-blue-900 leading-relaxed">
+                        مثال: إذا كانت المرتبة 160×195 بسعر 5000 ج.م، وطلب العميل مقاس 200×200 سم، سيتم حساب زيادة المساحة بنسبة (+28%) مع إضافة هامش ({customSizeForm.customSurchargePercent}%).
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="p-4 bg-purple-50/60 rounded-xl border border-purple-100 space-y-3">
+                      <h5 className="font-extrabold text-xs text-purple-950">أسعار المتر المربع حسب القسم:</h5>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <div>
+                          <label className="text-[10px] font-bold text-gray-700 block mb-1">متر المراتب (ج.م/م²):</label>
+                          <input
+                            type="number"
+                            value={customSizeForm.mattressPricePerSqm}
+                            onChange={(e) => setCustomSizeForm(prev => ({ ...prev, mattressPricePerSqm: Number(e.target.value) }))}
+                            className="w-full bg-white border border-gray-200 rounded-lg p-2 text-xs font-bold text-center"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[10px] font-bold text-gray-700 block mb-1">متر المفروشات (ج.م/م²):</label>
+                          <input
+                            type="number"
+                            value={customSizeForm.beddingPricePerSqm}
+                            onChange={(e) => setCustomSizeForm(prev => ({ ...prev, beddingPricePerSqm: Number(e.target.value) }))}
+                            className="w-full bg-white border border-gray-200 rounded-lg p-2 text-xs font-bold text-center"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[10px] font-bold text-gray-700 block mb-1">مخدة خاصة (ج.م):</label>
+                          <input
+                            type="number"
+                            value={customSizeForm.pillowCustomPrice}
+                            onChange={(e) => setCustomSizeForm(prev => ({ ...prev, pillowCustomPrice: Number(e.target.value) }))}
+                            className="w-full bg-white border border-gray-200 rounded-lg p-2 text-xs font-bold text-center"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Min Custom Price & Notice */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="text-xs font-bold text-gray-700 block mb-1">الحد الأدنى لسعر أي مقاس تفصيل (ج.م):</label>
+                      <input
+                        type="number"
+                        value={customSizeForm.minCustomPrice}
+                        onChange={(e) => setCustomSizeForm(prev => ({ ...prev, minCustomPrice: Number(e.target.value) }))}
+                        className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-xs font-bold text-right focus:bg-white"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="text-xs font-bold text-gray-700 block mb-1">نص التنويه للعميل أسفل السعر المحسوب:</label>
+                      <input
+                        type="text"
+                        value={customSizeForm.customSizeNotice}
+                        onChange={(e) => setCustomSizeForm(prev => ({ ...prev, customSizeNotice: e.target.value }))}
+                        placeholder="يتم احتساب سعر المقاس المخصص بناءً على الأبعاد..."
+                        className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-xs text-right focus:bg-white"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="pt-2">
+                    <button
+                      type="button"
+                      onClick={handleSaveCustomSizeConfig}
+                      className="w-full bg-primary hover:bg-primary-hover text-white py-3 rounded-xl font-bold text-xs sm:text-sm transition-all shadow-md flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <CheckCircle2 className="w-4 h-4" />
+                      <span>حفظ قواعد وإعدادات التسعير وتطبيقها فوراً على الموقع</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Right (5 cols): Admin Live Price Simulator Sandbox */}
+                <div className="lg:col-span-5 bg-gradient-to-br from-amber-50/80 to-amber-100/40 p-5 sm:p-6 rounded-2xl border border-amber-200 shadow-sm space-y-4">
+                  <div className="flex items-center gap-2 border-b border-amber-200/80 pb-3">
+                    <Sparkles className="w-5 h-5 text-amber-700" />
+                    <div>
+                      <h4 className="font-extrabold text-sm text-amber-950">
+                        معاينة وحاسبة التسعير الفوري للأدمن
+                      </h4>
+                      <p className="text-[11px] text-amber-800">
+                        جرّب حساب السعر لأي منتج وأبعاد للتأكد من المعادلة
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Select Product */}
+                  <div>
+                    <label className="text-xs font-bold text-amber-950 block mb-1">اختر المنتج للتجربة:</label>
+                    <select
+                      value={testProduct}
+                      onChange={(e) => setTestProduct(e.target.value)}
+                      className="w-full bg-white border border-amber-300 rounded-xl p-2 text-xs font-bold text-right"
+                    >
+                      {products.map(p => (
+                        <option key={p.id} value={p.id}>
+                          {p.name} ({p.price.toLocaleString('ar-EG')} ج.م)
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {/* Dimensions */}
+                  <div className="grid grid-cols-3 gap-2">
+                    <div>
+                      <label className="text-[10px] font-bold text-amber-900 block mb-1">العرض (سم):</label>
+                      <input
+                        type="number"
+                        value={testWidth}
+                        onChange={(e) => setTestWidth(e.target.value)}
+                        className="w-full bg-white border border-amber-300 rounded-lg p-2 text-xs text-center font-bold"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] font-bold text-amber-900 block mb-1">الطول (سم):</label>
+                      <input
+                        type="number"
+                        value={testLength}
+                        onChange={(e) => setTestLength(e.target.value)}
+                        className="w-full bg-white border border-amber-300 rounded-lg p-2 text-xs text-center font-bold"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] font-bold text-amber-900 block mb-1">الارتفاع (سم):</label>
+                      <input
+                        type="number"
+                        value={testHeight}
+                        onChange={(e) => setTestHeight(e.target.value)}
+                        className="w-full bg-white border border-amber-300 rounded-lg p-2 text-xs text-center font-bold"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Calculation Result */}
+                  {(() => {
+                    const selProd = products.find(p => p.id === testProduct) || products[0];
+                    if (!selProd) return null;
+                    const w = parseFloat(testWidth) || 160;
+                    const l = parseFloat(testLength) || 195;
+                    const h = parseFloat(testHeight) || 27;
+                    const calcPrice = calculateCustomSizePrice(selProd, w, l, h, customSizeForm);
+                    const area = ((w * l) / 10000).toFixed(2);
+
+                    return (
+                      <div className="bg-white p-4 rounded-xl border border-amber-300 shadow-sm space-y-2">
+                        <div className="flex justify-between items-center text-xs text-muted-gray">
+                          <span>المساحة المحسوبة:</span>
+                          <span className="font-bold text-charcoal">{area} متر مربع (م²)</span>
+                        </div>
+                        <div className="flex justify-between items-center text-xs text-muted-gray">
+                          <span>سعر الأساس القياسي:</span>
+                          <span className="font-bold text-charcoal">{selProd.price.toLocaleString('ar-EG')} ج.م</span>
+                        </div>
+                        <div className="border-t border-gray-100 pt-2 flex justify-between items-center">
+                          <span className="text-xs font-black text-amber-950">السعر الذي سيظهر للعميل:</span>
+                          <span className="text-xl font-black text-primary">{calcPrice.toLocaleString('ar-EG')} جنيه</span>
+                        </div>
+                      </div>
+                    );
+                  })()}
+                </div>
+
+              </div>
+
+              {/* Bottom: Custom Size Inquiries Log Table (طلبات المقاسات الخاصة الواردة من العملاء) */}
+              <div className="bg-white p-5 sm:p-6 rounded-2xl border border-gray-200 shadow-sm space-y-4">
+                <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b pb-4">
+                  <div className="flex items-center gap-2">
+                    <Package className="w-5 h-5 text-[#004D95]" />
+                    <h4 className="font-extrabold text-sm sm:text-base text-charcoal">
+                      سجل طلبات واستفسارات المقاسات الخاصة الواردة من العملاء ({customSizeRequests.length})
+                    </h4>
+                  </div>
+
+                  <div className="w-full sm:w-64">
+                    <input
+                      type="text"
+                      value={customRequestSearch}
+                      onChange={(e) => setCustomRequestSearch(e.target.value)}
+                      placeholder="بحث باسم العميل، الموبايل، أو المنتج..."
+                      className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-1.5 text-xs text-right focus:bg-white"
+                    />
+                  </div>
+                </div>
+
+                {loadingCustomRequests ? (
+                  <div className="text-center py-12 text-muted-gray text-xs">
+                    جاري تحميل سجل الطلبات...
+                  </div>
+                ) : customSizeRequests.length === 0 ? (
+                  <div className="text-center py-12 bg-gray-50 rounded-xl border border-dashed border-gray-200 space-y-2">
+                    <Ruler className="w-8 h-8 text-gray-300 mx-auto" />
+                    <p className="text-sm font-bold text-charcoal">لا توجد طلبات مقاسات خاصة واردة حالياً.</p>
+                    <p className="text-xs text-muted-gray">عندما يقوم أي عميل بإرسال طلب مقاس خاص من صفحة المنتج، سيصلك فوراً على بوت تلجرام وسيظهر هنا.</p>
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto border border-gray-100 rounded-xl">
+                    <table className="w-full text-right text-xs">
+                      <thead>
+                        <tr className="bg-amber-950 text-white font-black">
+                          <th className="p-3">رقم الطلب والتاريخ</th>
+                          <th className="p-3">العميل والموبايل</th>
+                          <th className="p-3">المنتج المطلوب</th>
+                          <th className="p-3">الأبعاد المطلوبة (سم)</th>
+                          <th className="p-3">السعر التقديري</th>
+                          <th className="p-3">ملاحظات العميل</th>
+                          <th className="p-3 text-center">التواصل والإجراءات</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-100 font-medium">
+                        {customSizeRequests
+                          .filter(r => {
+                            if (!customRequestSearch.trim()) return true;
+                            const q = customRequestSearch.toLowerCase();
+                            return (
+                              (r.customerName || '').toLowerCase().includes(q) ||
+                              (r.phone || '').includes(q) ||
+                              (r.productName || '').toLowerCase().includes(q) ||
+                              (r.id || '').toLowerCase().includes(q)
+                            );
+                          })
+                          .map((req) => {
+                            const cleanPhone = (req.phone || '').replace(/[^0-9]/g, '');
+                            const waLink = cleanPhone ? `https://wa.me/20${cleanPhone.startsWith('0') ? cleanPhone.substring(1) : cleanPhone}?text=${encodeURIComponent(
+                              `أهلاً بك أستاذ ${req.customerName}، معك خدمة عملاء موربيدو Morbido بخصوص طلب المقاس الخاص لمنتج "${req.productName}" بأبعاد (${req.widthCm}×${req.lengthCm} سم).`
+                            )}` : '#';
+
+                            return (
+                              <tr key={req.id} className="hover:bg-amber-50/40 transition-colors">
+                                <td className="p-3">
+                                  <div className="font-mono font-bold text-amber-950">{req.id}</div>
+                                  <div className="text-[10px] text-gray-400">
+                                    {new Date(req.createdAt).toLocaleDateString('ar-EG')} - {new Date(req.createdAt).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}
+                                  </div>
+                                </td>
+
+                                <td className="p-3">
+                                  <div className="font-bold text-charcoal">{req.customerName}</div>
+                                  <div className="font-mono text-gray-600 dir-ltr text-right">{req.phone}</div>
+                                </td>
+
+                                <td className="p-3 font-bold text-primary max-w-xs truncate">
+                                  {req.productName}
+                                </td>
+
+                                <td className="p-3 font-mono font-black text-charcoal">
+                                  <span className="bg-amber-100 text-amber-950 px-2 py-0.5 rounded-md">
+                                    {req.widthCm} × {req.lengthCm} سم (ارتفاع {req.heightCm} سم)
+                                  </span>
+                                </td>
+
+                                <td className="p-3 font-black text-emerald-700">
+                                  {req.estimatedPrice.toLocaleString('ar-EG')} ج.م
+                                </td>
+
+                                <td className="p-3 text-muted-gray max-w-xs text-[11px]">
+                                  {req.notes || '—'}
+                                </td>
+
+                                <td className="p-3 text-center">
+                                  <div className="flex items-center justify-center gap-1.5">
+                                    {cleanPhone && (
+                                      <a
+                                        href={waLink}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="bg-[#25D366] hover:bg-[#20ba5a] text-white p-1.5 rounded-lg text-xs font-bold transition-all shadow-sm flex items-center gap-1 cursor-pointer"
+                                        title="مراسلة العميل على واتساب"
+                                      >
+                                        <MessageSquare className="w-3.5 h-3.5" />
+                                        <span>واتساب</span>
+                                      </a>
+                                    )}
+                                    {cleanPhone && (
+                                      <a
+                                        href={`tel:${req.phone}`}
+                                        className="bg-blue-600 hover:bg-blue-700 text-white p-1.5 rounded-lg text-xs font-bold transition-all shadow-sm flex items-center gap-1 cursor-pointer"
+                                        title="اتصال هاتفي بالعميل"
+                                      >
+                                        <Phone className="w-3.5 h-3.5" />
+                                        <span>اتصال</span>
+                                      </a>
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteCustomRequest(req.id)}
+                                      className="bg-red-50 hover:bg-red-100 text-red-600 p-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer"
+                                      title="حذف الطلب من السجل"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+            </div>
+          )}
+
 
         </div>
 

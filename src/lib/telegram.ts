@@ -1,4 +1,4 @@
-import { Order, WarrantyRequest } from '../types';
+import { Order, WarrantyRequest, CustomSizeRequest } from '../types';
 import { supabase } from './supabase';
 
 export interface TelegramRecipient {
@@ -230,6 +230,75 @@ export async function sendTelegramWarrantyNotification(
     return { success: false, message: lastError || 'فشل الاتصال بسيرفر تلجرام.' };
   }
 }
+
+/**
+ * Dispatches a detailed markdown message when a customer requests a custom/unlisted size
+ */
+export async function sendTelegramCustomSizeNotification(
+  req: CustomSizeRequest
+): Promise<{ success: boolean; message: string; count?: number }> {
+  const { token, chatIds } = await getTelegramCredentials();
+
+  if (!token || chatIds.length === 0) {
+    return { 
+      success: false, 
+      message: 'لم يتم إرسال إشعار تلجرام لأن إعدادات البوت أو المستلمين غير مكتملة.' 
+    };
+  }
+
+  const cleanPhone = (req.phone || '').replace(/[^0-9]/g, '');
+  const waLink = cleanPhone ? `https://wa.me/20${cleanPhone.startsWith('0') ? cleanPhone.substring(1) : cleanPhone}` : '';
+
+  const text = `📐 *طلب تفصيل مقاس مخصص جديد من موربيدو Morbido!* 📐\n\n` +
+               `*رقم الطلب:* \`${req.id}\`\n` +
+               `*المنتج المطلوب:* ${req.productName}\n` +
+               `*الأبعاد المطلوبة بدقة:*\n` +
+               `   • العرض: \`${req.widthCm} سم\`\n` +
+               `   • الطول: \`${req.lengthCm} سم\`\n` +
+               `   • الارتفاع / السماكة: \`${req.heightCm} سم\`\n\n` +
+               `💰 *السعر التقديري المحسوب:* ${req.estimatedPrice.toLocaleString('ar-EG')} جنيه مصري\n\n` +
+               `👤 *بيانات العميل:*\n` +
+               `   • الاسم: ${req.customerName}\n` +
+               `   • الموبايل: \`${req.phone}\`\n` +
+               (req.notes ? `   • ملاحظات إضافية: ${req.notes}\n` : '') +
+               (waLink ? `\n📱 *واتساب العميل للرد الفوري:* ${waLink}\n` : '') +
+               `\n⏰ _تاريخ الطلب: ${new Date(req.createdAt).toLocaleString('ar-EG')}_`;
+
+  const url = `https://api.telegram.org/bot${token}/sendMessage`;
+  let sentCount = 0;
+  let lastError = '';
+
+  for (const cid of chatIds) {
+    try {
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          chat_id: cid,
+          text: text,
+          parse_mode: 'Markdown',
+        }),
+      });
+      const result = await response.json();
+      if (result.ok) {
+        sentCount++;
+      } else {
+        lastError = result.description || 'خطأ من سيرفر تلجرام';
+      }
+    } catch (err: any) {
+      lastError = err.message || 'فشل الاتصال بسيرفر تلجرام.';
+    }
+  }
+
+  if (sentCount > 0) {
+    return { success: true, message: `تم إرسال إشعار المقاس المخصص بنجاح إلى ${sentCount} من المسؤولين.`, count: sentCount };
+  } else {
+    return { success: false, message: lastError || 'فشل الاتصال بسيرفر تلجرام.' };
+  }
+}
+
 
 /**
  * Sends a custom test message to verify Telegram bot setup to single or multiple chat IDs

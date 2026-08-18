@@ -26,8 +26,8 @@ import ISOBanner from './components/ISOBanner';
 import PWAInstallPrompt from './components/PWAInstallPrompt';
 import OrderTrackingModal from './components/OrderTrackingModal';
 
-import { Product, CartItem, Order, Coupon, ShippingConfig } from './types';
-import { INITIAL_PRODUCTS, CATEGORIES, DEFAULT_SHIPPING_CONFIG } from './data';
+import { Product, CartItem, Order, Coupon, ShippingConfig, CustomSizePricingConfig } from './types';
+import { INITIAL_PRODUCTS, CATEGORIES, DEFAULT_SHIPPING_CONFIG, DEFAULT_CUSTOM_SIZE_CONFIG, getProductAvailableSizes } from './data';
 import { getCurrentUserSync, signOutUser, AppUser, updateOrderPaymentStatusInSupabase } from './lib/supabase';
 import { getProductsWithCache, saveProductsToCache, forceResetCache, CacheMetadata } from './lib/cache';
 import {
@@ -41,7 +41,9 @@ import {
   subscribeToCoupons,
   syncCouponsToSupabase,
   subscribeToUsers,
-  fetchUsersFromSupabase
+  fetchUsersFromSupabase,
+  subscribeToCustomSizeConfig,
+  syncCustomSizeConfigToSupabase
 } from './lib/supabase';
 
 const DEFAULT_PHRASES = {
@@ -121,6 +123,24 @@ export default function App() {
     setShippingConfig(newConfig);
     localStorage.setItem('morbido_shipping_config', JSON.stringify(newConfig));
     syncShippingConfigToSupabase(newConfig);
+  };
+
+  const [customSizeConfig, setCustomSizeConfig] = useState<CustomSizePricingConfig>(() => {
+    const saved = localStorage.getItem('morbido_custom_size_config');
+    if (saved) {
+      try {
+        return { ...DEFAULT_CUSTOM_SIZE_CONFIG, ...JSON.parse(saved) };
+      } catch (e) {
+        console.error(e);
+      }
+    }
+    return DEFAULT_CUSTOM_SIZE_CONFIG;
+  });
+
+  const handleUpdateCustomSizeConfig = (newConfig: CustomSizePricingConfig) => {
+    setCustomSizeConfig(newConfig);
+    localStorage.setItem('morbido_custom_size_config', JSON.stringify(newConfig));
+    syncCustomSizeConfigToSupabase(newConfig);
   };
 
   const [isAdminDashboardOpen, setIsAdminDashboardOpen] = useState<boolean>(false);
@@ -246,6 +266,12 @@ export default function App() {
       }
     });
 
+    const unsubCustomSize = subscribeToCustomSizeConfig((fbCustomSize) => {
+      if (fbCustomSize) {
+        setCustomSizeConfig(fbCustomSize);
+      }
+    });
+
     const unsubCoupons = subscribeToCoupons((fbCoupons) => {
       if (fbCoupons && fbCoupons.length > 0) {
         setCoupons(fbCoupons);
@@ -337,6 +363,7 @@ export default function App() {
       unsubProds();
       unsubPhrases();
       unsubShipping();
+      unsubCustomSize();
       unsubCoupons();
       unsubUsers();
       window.removeEventListener('storage', handleStorageChange);
@@ -895,16 +922,16 @@ export default function App() {
   };
 
   // --- Cart actions ---
-  const handleAddToCart = (product: Product, quantity: number = 1, selectedSize?: string) => {
-    let productToUse = product;
-    if (selectedSize && product.sizes) {
-      const sizeObj = product.sizes.find(s => s.size === selectedSize);
+  const handleAddToCart = (product: Product, quantity: number = 1, selectedSize?: string, customPrice?: number) => {
+    let productToUse = { ...product };
+    if (customPrice && customPrice > 0) {
+      productToUse.price = customPrice;
+    } else if (selectedSize) {
+      const availSizes = getProductAvailableSizes(product);
+      const sizeObj = availSizes.find(s => s.size === selectedSize);
       if (sizeObj) {
-        productToUse = {
-          ...product,
-          price: sizeObj.price,
-          oldPrice: sizeObj.oldPrice || product.oldPrice
-        };
+        productToUse.price = sizeObj.price;
+        if (sizeObj.oldPrice) productToUse.oldPrice = sizeObj.oldPrice;
       }
     }
 
@@ -918,7 +945,44 @@ export default function App() {
       updatedCart.push({ product: productToUse, quantity, selectedSize });
     }
     updateCartState(updatedCart);
-    triggerToast(`تمت إضافة ${quantity} من "${product.name}" إلى السلة.`);
+    const sizeNote = selectedSize ? ` (مقاس: ${selectedSize})` : '';
+    triggerToast(`تمت إضافة ${quantity} من "${product.name}"${sizeNote} إلى السلة.`);
+    openCartModal();
+  };
+
+  const handleAddMultipleToCart = (items: { product: Product; quantity: number; selectedSize?: string; customPrice?: number }[]) => {
+    if (!items || items.length === 0) return;
+    let updatedCart = [...cart];
+    let totalQtyAdded = 0;
+
+    for (const it of items) {
+      if (it.quantity <= 0) continue;
+      let productToUse = { ...it.product };
+      if (it.customPrice && it.customPrice > 0) {
+        productToUse.price = it.customPrice;
+      } else if (it.selectedSize) {
+        const availSizes = getProductAvailableSizes(it.product);
+        const sizeObj = availSizes.find(s => s.size === it.selectedSize);
+        if (sizeObj) {
+          productToUse.price = sizeObj.price;
+          if (sizeObj.oldPrice) productToUse.oldPrice = sizeObj.oldPrice;
+        }
+      }
+
+      const existingIndex = updatedCart.findIndex(
+        cartItem => cartItem.product.id === productToUse.id && cartItem.selectedSize === it.selectedSize
+      );
+
+      if (existingIndex > -1) {
+        updatedCart[existingIndex].quantity += it.quantity;
+      } else {
+        updatedCart.push({ product: productToUse, quantity: it.quantity, selectedSize: it.selectedSize });
+      }
+      totalQtyAdded += it.quantity;
+    }
+
+    updateCartState(updatedCart);
+    triggerToast(`تمت إضافة ${totalQtyAdded} قطع بمقاسات مختلفة إلى السلة بنجاح.`);
     openCartModal();
   };
 
@@ -1210,6 +1274,8 @@ export default function App() {
           onUpdateCoupons={handleUpdateCoupons}
           shippingConfig={shippingConfig}
           onUpdateShippingConfig={handleUpdateShippingConfig}
+          customSizeConfig={customSizeConfig}
+          onUpdateCustomSizeConfig={handleUpdateCustomSizeConfig}
         />
       </div>
     );
@@ -1576,7 +1642,10 @@ export default function App() {
           product={products.find(p => p.id === selectedProduct.id) || selectedProduct}
           onClose={closeProductModal}
           onAddToCart={handleAddToCart}
+          onAddMultipleToCart={handleAddMultipleToCart}
           initialSize={initialSizeFromUrl}
+          customSizeConfig={customSizeConfig}
+          currentUser={currentUser}
         />
       )}
 
@@ -1588,7 +1657,6 @@ export default function App() {
         onUpdateQuantity={handleUpdateCartQuantity}
         onRemoveItem={handleRemoveCartItem}
         onStartCheckout={() => {
-          closeCartModal();
           openCheckoutModal();
         }}
         shippingConfig={shippingConfig}

@@ -430,7 +430,7 @@ export async function syncTelegramSettingsToSupabase(settings: { token: string; 
  */
 
 // --- Store Data generic helpers ---
-async function getStoreData(id: string, retries = 3): Promise<any | null> {
+export async function getStoreData(id: string, retries = 3): Promise<any | null> {
   for (let attempt = 1; attempt <= retries; attempt++) {
     try {
       const { data, error } = await supabase.from('store_data').select('data').eq('id', id).maybeSingle();
@@ -449,7 +449,7 @@ async function getStoreData(id: string, retries = 3): Promise<any | null> {
   return null;
 }
 
-async function setStoreData(id: string, payload: any): Promise<{ ok: boolean; error?: string }> {
+export async function setStoreData(id: string, payload: any): Promise<{ ok: boolean; error?: string }> {
   try {
     const { error } = await supabase.from('store_data').upsert(
       { id, data: payload, updated_at: new Date().toISOString() },
@@ -465,6 +465,7 @@ async function setStoreData(id: string, payload: any): Promise<{ ok: boolean; er
     return { ok: false, error: err.message };
   }
 }
+
 
 // 1. Synchronize Products
 export function subscribeToProducts(onProductsChange: (products: any[]) => void) {
@@ -1164,3 +1165,81 @@ export async function syncCategoriesToSupabase(categories: any[]) {
     console.warn("Supabase sync categories info:", err.message);
   }
 }
+
+// 9. Synchronize Custom Size Pricing Configuration
+export function subscribeToCustomSizeConfig(onConfigChange: (config: any) => void) {
+  let cancelled = false;
+  getStoreData('custom_size_config').then(data => {
+    if (!cancelled && data && data.config) onConfigChange(data.config);
+  });
+
+  const channelId = `sub_custom_size_cfg_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+  const channel = supabase.channel(channelId)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'store_data', filter: 'id=eq.custom_size_config' }, payload => {
+      if (!cancelled && payload.new && (payload.new as any).data?.config) {
+        onConfigChange((payload.new as any).data.config);
+      }
+    })
+    .subscribe();
+
+  return () => { 
+    cancelled = true;
+    supabase.removeChannel(channel); 
+  };
+}
+
+export async function syncCustomSizeConfigToSupabase(config: any) {
+  try {
+    localStorage.setItem('morbido_custom_size_config', JSON.stringify(config));
+    await setStoreData('custom_size_config', { config });
+  } catch (err: any) {
+    console.warn("Supabase sync custom size config info:", err.message);
+  }
+}
+
+export async function fetchCustomSizeConfigFromSupabase(): Promise<any | null> {
+  try {
+    const data = await getStoreData('custom_size_config');
+    if (data && data.config) {
+      return data.config;
+    }
+  } catch (err: any) {
+    console.warn("Supabase fetch custom size config info:", err.message);
+  }
+  return null;
+}
+
+// 10. Save and Fetch Custom Size Inquiries / Requests
+export async function saveCustomSizeRequestToSupabase(request: any): Promise<boolean> {
+  try {
+    // Save to local storage list first
+    const existing = JSON.parse(localStorage.getItem('morbido_custom_size_requests') || '[]');
+    const updated = [request, ...existing.filter((r: any) => r.id !== request.id)];
+    localStorage.setItem('morbido_custom_size_requests', JSON.stringify(updated));
+
+    if (isSupabaseConfigured) {
+      await setStoreData('custom_size_requests', { items: updated });
+    }
+    return true;
+  } catch (err: any) {
+    console.warn("Supabase save custom size request error:", err.message);
+    return false;
+  }
+}
+
+export async function fetchCustomSizeRequestsFromSupabase(): Promise<any[]> {
+  try {
+    const local = JSON.parse(localStorage.getItem('morbido_custom_size_requests') || '[]');
+    if (isSupabaseConfigured) {
+      const data = await getStoreData('custom_size_requests');
+      if (data && Array.isArray(data.items)) {
+        return data.items;
+      }
+    }
+    return local;
+  } catch (err: any) {
+    console.warn("Supabase fetch custom size requests error:", err.message);
+    return [];
+  }
+}
+
