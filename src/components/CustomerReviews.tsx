@@ -1,8 +1,9 @@
 import React from 'react';
 import { Star, CheckCircle, Quote, ThumbsUp } from 'lucide-react';
+import { INITIAL_REVIEWS } from '../data';
 
 interface Review {
-  id: number;
+  id: number | string;
   name: string;
   location: string;
   productName: string;
@@ -17,7 +18,8 @@ interface CustomerReviewsProps {
 }
 
 export default function CustomerReviews({ reviews }: CustomerReviewsProps) {
-  const displayReviews = reviews || [];
+  const displayReviews = (reviews && reviews.length > 0) ? reviews : INITIAL_REVIEWS;
+
 
   return (
     <section className="space-y-6 text-right">

@@ -27,7 +27,7 @@ import PWAInstallPrompt from './components/PWAInstallPrompt';
 import OrderTrackingModal from './components/OrderTrackingModal';
 
 import { Product, CartItem, Order, Coupon, ShippingConfig, CustomSizePricingConfig } from './types';
-import { INITIAL_PRODUCTS, CATEGORIES, DEFAULT_SHIPPING_CONFIG, DEFAULT_CUSTOM_SIZE_CONFIG, getProductAvailableSizes } from './data';
+import { INITIAL_PRODUCTS, CATEGORIES, DEFAULT_SHIPPING_CONFIG, DEFAULT_CUSTOM_SIZE_CONFIG, INITIAL_REVIEWS, getProductAvailableSizes } from './data';
 import { getCurrentUserSync, signOutUser, AppUser, updateOrderPaymentStatusInSupabase } from './lib/supabase';
 import { getProductsWithCache, saveProductsToCache, forceResetCache, CacheMetadata } from './lib/cache';
 import {
@@ -43,7 +43,9 @@ import {
   subscribeToUsers,
   fetchUsersFromSupabase,
   subscribeToCustomSizeConfig,
-  syncCustomSizeConfigToSupabase
+  syncCustomSizeConfigToSupabase,
+  subscribeToReviews,
+  syncReviewsToSupabase
 } from './lib/supabase';
 
 const DEFAULT_PHRASES = {
@@ -196,14 +198,18 @@ export default function App() {
   const [reviews, setReviews] = useState<any[]>(() => {
     const saved = localStorage.getItem('morbido_reviews');
     if (saved) {
-      try { return JSON.parse(saved); } catch (e) { console.error(e); }
+      try {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      } catch (e) { console.error(e); }
     }
-    return [];
+    return INITIAL_REVIEWS;
   });
 
   const handleUpdateReviews = (newReviews: any[]) => {
     setReviews(newReviews);
     localStorage.setItem('morbido_reviews', JSON.stringify(newReviews));
+    syncReviewsToSupabase(newReviews);
   };
 
   // Coupons state for discount codes
@@ -275,6 +281,12 @@ export default function App() {
     const unsubCoupons = subscribeToCoupons((fbCoupons) => {
       if (fbCoupons && fbCoupons.length > 0) {
         setCoupons(fbCoupons);
+      }
+    });
+
+    const unsubReviews = subscribeToReviews((fbReviews) => {
+      if (fbReviews && Array.isArray(fbReviews) && fbReviews.length > 0) {
+        setReviews(fbReviews);
       }
     });
 
@@ -365,6 +377,7 @@ export default function App() {
       unsubShipping();
       unsubCustomSize();
       unsubCoupons();
+      unsubReviews();
       unsubUsers();
       window.removeEventListener('storage', handleStorageChange);
       if (bc) bc.close();
@@ -1185,9 +1198,9 @@ export default function App() {
         );
       case 'reviews':
         return (
-          <React.Fragment key="sec-reviews">
-            <CustomerReviews reviews={reviews} />
-          </React.Fragment>
+          <div key="sec-reviews" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 w-full">
+            <CustomerReviews reviews={reviews.length > 0 ? reviews : INITIAL_REVIEWS} />
+          </div>
         );
       case 'iso_banner':
         return (

@@ -1243,3 +1243,35 @@ export async function fetchCustomSizeRequestsFromSupabase(): Promise<any[]> {
   }
 }
 
+// 11. Synchronize Customer Reviews (آراء وتجارب العملاء)
+export function subscribeToReviews(onReviewsChange: (reviews: any[]) => void) {
+  let cancelled = false;
+  getStoreData('reviews').then(data => {
+    if (!cancelled && data && Array.isArray(data.items)) onReviewsChange(data.items);
+  });
+
+  const channelId = `sub_reviews_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+  const channel = supabase.channel(channelId)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'store_data', filter: 'id=eq.reviews' }, payload => {
+      if (!cancelled && payload.new && (payload.new as any).data?.items) {
+        onReviewsChange((payload.new as any).data.items);
+      }
+    })
+    .subscribe();
+
+  return () => { 
+    cancelled = true;
+    supabase.removeChannel(channel); 
+  };
+}
+
+export async function syncReviewsToSupabase(reviews: any[]) {
+  try {
+    localStorage.setItem('morbido_reviews', JSON.stringify(reviews));
+    await setStoreData('reviews', { items: reviews });
+  } catch (err: any) {
+    console.warn("Supabase sync reviews info:", err.message);
+  }
+}
+
+
