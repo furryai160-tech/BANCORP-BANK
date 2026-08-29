@@ -105,5 +105,62 @@ export interface CustomSizeRequest {
   createdAt: string;
 }
 
+export interface WebQRCashAccount {
+  id: string;
+  name: string;
+  numberOrQr: string;
+  directUrl?: string;
+  type: 'vodafone' | 'instapay' | 'orange' | 'etisalat' | 'wepay' | 'bank' | 'other';
+  enabled: boolean;
+  notes?: string;
+}
 
-
+export interface WebQRConfig {
+  brandName: string;
+  brandSub: string;
+  brandTagline: string;
+  sectionLabel: string;
+  pageUrl: string;
+  
+  phone: {
+    number: string;
+    displayNumber: string;
+    subText: string;
+    enabled: boolean;
+  };
+  
+  whatsapp: {
+    number: string;
+    subText: string;
+    enabled: boolean;
+  };
+  
+  vodafoneCash: {
+    enabled: boolean;
+    cardTitle: string;
+    cardBrand: string;
+    accounts: WebQRCashAccount[];
+  };
+  
+  instapay: {
+    enabled: boolean;
+    username: string;
+    directUrl: string;
+    buttonText: string;
+  };
+  
+  customWallets?: WebQRCashAccount[];
+  
+  socialLinks: {
+    facebook: { url: string; subText: string; enabled: boolean };
+    instagram: { url: string; subText: string; enabled: boolean };
+    tiktok: { url: string; subText: string; enabled: boolean };
+    website: { url: string; subText: string; enabled: boolean };
+    maps: { url: string; subText: string; enabled: boolean };
+  };
+  
+  footer: {
+    brandText: string;
+    copyrightText: string;
+  };
+}

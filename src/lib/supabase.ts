@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 import { createClient } from '@supabase/supabase-js';
-import { Order, WarrantyRequest, StaffPermissions } from '../types';
+import { Order, WarrantyRequest, StaffPermissions, WebQRConfig, WebQRCashAccount } from '../types';
 
 // Initialize Supabase Client
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || '';
@@ -1274,4 +1274,158 @@ export async function syncReviewsToSupabase(reviews: any[]) {
   }
 }
 
+// 12. WEB QR Landing Page Configuration & Real-Time Synchronization
+export const DEFAULT_WEB_QR_CONFIG: WebQRConfig = {
+  brandName: 'موربيدو',
+  brandSub: 'لصناعة المراتب والمفروشات',
+  brandTagline: 'كل ما تحتاجه لنوم وراحة أفضل',
+  sectionLabel: 'تواصل معنا',
+  pageUrl: 'https://www.morbido-bed.com',
+  
+  phone: {
+    number: '+201034462884',
+    displayNumber: '010 3446 2884',
+    subText: '010 3446 2884 · متاحون طوال اليوم',
+    enabled: true,
+  },
+  
+  whatsapp: {
+    number: '201034462884',
+    subText: '010 3446 2884 · رد سريع وفوري',
+    enabled: true,
+  },
+  
+  vodafoneCash: {
+    enabled: true,
+    cardTitle: 'تحويل إلكتروني',
+    cardBrand: 'فودافون كاش',
+    accounts: [
+      {
+        id: 'voda_1',
+        name: 'سهام محمود محمد احمد يونس الحلاج',
+        numberOrQr: '01034462884',
+        directUrl: 'http://vf.eg/vfcash?id=mt&qrId=JOZa9x',
+        type: 'vodafone',
+        enabled: true,
+        notes: 'حساب فودافون كاش رئيسي',
+      },
+      {
+        id: 'voda_2',
+        name: 'رضا عبد الرحمن حسن جبريل',
+        numberOrQr: '01034462884',
+        directUrl: 'http://vf.eg/vfcash?id=mt&qrId=jdmd34',
+        type: 'vodafone',
+        enabled: true,
+        notes: 'حساب فودافون كاش فرعي',
+      }
+    ],
+  },
+  
+  instapay: {
+    enabled: true,
+    username: 'pbhek201004065363@instapay',
+    directUrl: 'https://ipn.eg/S/pbhek201004065363/instapay/1suv4B',
+    buttonText: 'اضغط للتحويل عبر إنستاباي',
+  },
+  
+  customWallets: [],
+  
+  socialLinks: {
+    facebook: {
+      url: 'https://www.facebook.com/morbido2022/',
+      subText: 'facebook.com/morbido2022',
+      enabled: true,
+    },
+    instagram: {
+      url: 'https://www.instagram.com/morbido15/',
+      subText: 'instagram.com/morbido15',
+      enabled: true,
+    },
+    tiktok: {
+      url: 'https://www.tiktok.com/@morbido653',
+      subText: 'tiktok.com/@morbido653',
+      enabled: true,
+    },
+    website: {
+      url: 'https://www.morbido-bed.com',
+      subText: 'morbido-bed.com',
+      enabled: true,
+    },
+    maps: {
+      url: 'https://www.google.com/maps/place/%D9%85%D8%B5%D9%86%D8%B9+%D9%85%D9%88%D8%B1%D8%A8%D9%8A%D8%AF%D9%88+%D9%84%D9%84%D9%85%D8%B1%D8%A7%D8%AA%D8%A8+%D9%88%D8%A7%D9%84%D9%85%D9%81%D8%B1%D9%88%D8%B4%D8%A7%D8%AA/',
+      subText: 'مصنع موربيدو · احصل على الاتجاهات',
+      enabled: true,
+    },
+  },
+  
+  footer: {
+    brandText: 'موربيدو · Morbido Mattress',
+    copyrightText: '© 2026 Morbido · لصناعة المراتب والمفروشات · جميع الحقوق محفوظة',
+  }
+};
 
+export async function fetchWebQRConfigFromSupabase(): Promise<WebQRConfig> {
+  try {
+    const local = localStorage.getItem('morbido_web_qr_config');
+    let localParsed: WebQRConfig | null = null;
+    if (local) {
+      try {
+        localParsed = JSON.parse(local);
+      } catch (e) { }
+    }
+
+    if (isSupabaseConfigured) {
+      const data = await getStoreData('web_qr_config');
+      if (data && data.config) {
+        localStorage.setItem('morbido_web_qr_config', JSON.stringify(data.config));
+        return { ...DEFAULT_WEB_QR_CONFIG, ...data.config };
+      }
+    }
+    return localParsed ? { ...DEFAULT_WEB_QR_CONFIG, ...localParsed } : DEFAULT_WEB_QR_CONFIG;
+  } catch (err: any) {
+    console.warn("Supabase fetch web_qr_config error:", err.message);
+    return DEFAULT_WEB_QR_CONFIG;
+  }
+}
+
+export async function syncWebQRConfigToSupabase(config: WebQRConfig): Promise<boolean> {
+  try {
+    localStorage.setItem('morbido_web_qr_config', JSON.stringify(config));
+    if (isSupabaseConfigured) {
+      await setStoreData('web_qr_config', { config, updatedAt: new Date().toISOString() });
+    }
+
+    if (typeof BroadcastChannel !== 'undefined') {
+      try {
+        const bc = new BroadcastChannel('morbido_web_qr_sync');
+        bc.postMessage({ type: 'WEB_QR_CONFIG_UPDATED', config });
+        bc.close();
+      } catch (_) { }
+    }
+    return true;
+  } catch (err: any) {
+    console.warn("Supabase sync web_qr_config error:", err.message);
+    return false;
+  }
+}
+
+export function subscribeToWebQRConfig(onConfigChange: (config: WebQRConfig) => void) {
+  let cancelled = false;
+  getStoreData('web_qr_config').then(data => {
+    if (!cancelled && data && data.config) onConfigChange({ ...DEFAULT_WEB_QR_CONFIG, ...data.config });
+  });
+
+  const channelId = `sub_web_qr_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+  const channel = supabase.channel(channelId)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'store_data', filter: 'id=eq.web_qr_config' }, payload => {
+      if (!cancelled && payload.new && (payload.new as any).data?.config) {
+        onConfigChange({ ...DEFAULT_WEB_QR_CONFIG, ...(payload.new as any).data.config });
+      }
+    })
+    .subscribe();
+
+  return () => { 
+    cancelled = true;
+    supabase.removeChannel(channel); 
+  };
+}

@@ -9,14 +9,15 @@ import {
   Menu, Store, LayoutDashboard, ChevronRight, ChevronLeft, LogOut, Globe, Home, Ruler, Sliders,
   Sun, Moon
 } from 'lucide-react';
-import { Product, Order, Coupon, WarrantyRequest, ShippingConfig, StaffPermissions, CustomSizePricingConfig, CustomSizeRequest } from '../types';
+import { Product, Order, Coupon, WarrantyRequest, ShippingConfig, StaffPermissions, CustomSizePricingConfig, CustomSizeRequest, WebQRConfig, WebQRCashAccount } from '../types';
 import { CATEGORIES, GOVERNORATES, DEFAULT_SHIPPING_CONFIG, DEFAULT_CUSTOM_SIZE_CONFIG, calculateCustomSizePrice } from '../data';
-import { getOrdersFromDatabase, getWarrantiesFromDatabase, subscribeToOrders, subscribeToWarranties, updateOrderStatusInSupabase, updateOrderPaymentStatusInSupabase, syncSitePhrasesToSupabase, syncUsersToSupabase, subscribeToUsers, saveUserProfileToSupabase, syncSecurityCredentialsToSupabase, fetchSecurityCredentialsFromSupabase, getCurrentUserSync, deleteWarrantyFromDatabase, saveWarrantyToDatabase, normalizeWarranty, syncTelegramSettingsToSupabase, fetchTelegramSettingsFromSupabase, syncWarrantiesFromOrders, syncProductsToSupabase, syncCustomSizeConfigToSupabase, fetchCustomSizeRequestsFromSupabase, setStoreData } from '../lib/supabase';
+import { getOrdersFromDatabase, getWarrantiesFromDatabase, subscribeToOrders, subscribeToWarranties, updateOrderStatusInSupabase, updateOrderPaymentStatusInSupabase, syncSitePhrasesToSupabase, syncUsersToSupabase, subscribeToUsers, saveUserProfileToSupabase, syncSecurityCredentialsToSupabase, fetchSecurityCredentialsFromSupabase, getCurrentUserSync, deleteWarrantyFromDatabase, saveWarrantyToDatabase, normalizeWarranty, syncTelegramSettingsToSupabase, fetchTelegramSettingsFromSupabase, syncWarrantiesFromOrders, syncProductsToSupabase, syncCustomSizeConfigToSupabase, fetchCustomSizeRequestsFromSupabase, setStoreData, fetchWebQRConfigFromSupabase, syncWebQRConfigToSupabase, DEFAULT_WEB_QR_CONFIG } from '../lib/supabase';
 import { saveProductsToCache } from '../lib/cache';
 import { sendTelegramTestMessage, TelegramRecipient, DEFAULT_TELEGRAM_TOKEN } from '../lib/telegram';
 import { fetchFawaterkLiveStats, FawaterkLiveReport, checkFawaterkInvoiceStatus } from '../lib/fawaterk';
 import * as XLSX from 'xlsx';
 import QRCode from 'qrcode';
+import { WebQRManagementTab } from './WebQRManagementTab';
 
 
 function buildProductQrContent(p: Product, sizeName?: string) {
@@ -634,6 +635,8 @@ export default function AdminDashboardModal({
   // Designer security states
   const [designerPhone, setDesignerPhone] = useState(() => localStorage.getItem('morbido_designer_phone') || '01069820990');
   const [designerPassword, setDesignerPassword] = useState(() => localStorage.getItem('morbido_designer_password') || '01069820990');
+
+
 
   // Phrases Form local states
   const [phrasesForm, setPhrasesForm] = useState<Record<string, string>>(() => sitePhrases || {});
@@ -3100,6 +3103,26 @@ ${itemsText}
                   <Settings className={`w-4 h-4 ${activeTab === 'designer_phrases' ? 'text-white' : 'text-slate-400'}`} />
                   <span>نصوص وبانرات الموقع</span>
                 </div>
+              </button>
+            )}
+
+            {(isAdmin || isDesigner || permissions.canManagePhrases) && (
+              <button
+                type="button"
+                onClick={() => { setActiveTab('web_qr'); setIsMobileSidebarOpen(false); }}
+                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-medium transition-all cursor-pointer ${
+                  activeTab === 'web_qr'
+                    ? 'bg-gradient-to-r from-[#004D95] to-teal-700 text-white shadow-md font-semibold ring-1 ring-teal-400/40'
+                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  <Smartphone className={`w-4 h-4 ${activeTab === 'web_qr' ? 'text-teal-300' : 'text-teal-400'}`} />
+                  <span className="font-bold">إدارة صفحة الباركود والكاش (WEB QR)</span>
+                </div>
+                <span className="bg-teal-500/20 text-teal-300 text-[9px] font-bold px-2 py-0.5 rounded-full border border-teal-400/30">
+                  كاش وتحويلات
+                </span>
               </button>
             )}
           </div>
@@ -10154,8 +10177,16 @@ ${itemsText}
             </div>
           )}
 
+          {/* TAB: WEB QR MANAGEMENT (إدارة صفحة الباركود والمحافظ الإلكترونية) */}
+          {activeTab === 'web_qr' && (
+            <div className="space-y-6 animate-in fade-in duration-200">
+              <WebQRManagementTab onNotify={triggerToast} />
+            </div>
+          )}
 
         </div>
+
+
 
         {/* Selected Printable Official Tax Invoice Modal */}
         {selectedInvoiceModalOrder && (
