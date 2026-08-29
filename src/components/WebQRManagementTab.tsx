@@ -21,7 +21,8 @@ import {
   AlertCircle,
   Sparkles,
   Layers,
-  Power
+  Power,
+  Image as ImageIcon
 } from 'lucide-react';
 import { WebQRConfig, WebQRCashAccount } from '../types';
 import {
@@ -348,6 +349,48 @@ export const WebQRManagementTab: React.FC<WebQRManagementTabProps> = ({ onNotify
                 <span className="text-[10px] text-slate-500 mt-1 block">
                   هذا الرابط هو الذي يتم إنشاء صورة الباركود QR منه في أعلى الصفحة
                 </span>
+              </div>
+
+              {/* Logo URL Control */}
+              <div className="sm:col-span-2 bg-slate-950/70 border border-slate-800/90 rounded-2xl p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <label className="text-slate-300 font-bold flex items-center gap-2">
+                    <ImageIcon className="w-4 h-4 text-teal-400" />
+                    <span>رابط صورة الشعار (Logo Image URL / Path):</span>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setConfig({ ...config, logoUrl: 'morbido-logo.png' })}
+                    className="text-[10px] bg-teal-500/10 hover:bg-teal-500/20 text-teal-400 border border-teal-500/30 px-2 py-0.5 rounded-lg transition-all cursor-pointer"
+                  >
+                    استعادة الشعار الأصلي (morbido-logo.png)
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-3">
+                  <div className="w-12 h-12 rounded-xl bg-white p-1 border border-slate-700 shrink-0 flex items-center justify-center overflow-hidden shadow-inner">
+                    <img
+                      src={config.logoUrl || 'morbido-logo.png'}
+                      alt="Logo Preview"
+                      className="w-full h-full object-contain"
+                      onError={(e) => {
+                        (e.target as HTMLImageElement).src = 'morbido-logo.png';
+                      }}
+                    />
+                  </div>
+                  <div className="flex-1">
+                    <input
+                      type="text"
+                      value={config.logoUrl || ''}
+                      onChange={(e) => setConfig({ ...config, logoUrl: e.target.value })}
+                      placeholder="morbido-logo.png أو رابط خارجي https://..."
+                      className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-white font-mono text-xs focus:ring-1 focus:ring-teal-500 focus:outline-none dir-ltr text-right"
+                    />
+                    <span className="text-[10px] text-slate-500 mt-1 block">
+                      يمكنك وضع اسم الملف المحلي مثل <code className="text-teal-400">morbido-logo.png</code> أو رابط صورة مباشر من الإنترنت (<code className="text-teal-400">https://...</code>).
+                    </span>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -912,16 +955,23 @@ export const WebQRManagementTab: React.FC<WebQRManagementTabProps> = ({ onNotify
                   {/* Speaker Notch */}
                   <div className="w-20 h-3.5 bg-slate-800 rounded-full mx-auto mb-2"></div>
 
-                  {/* QR Box in Mockup */}
-                  <div className="w-32 h-32 bg-white rounded-2xl mx-auto p-2 shadow-lg flex items-center justify-center">
-                    <QrCode className="w-24 h-24 text-slate-900" />
+                  {/* Logo in Mockup */}
+                  <div className="w-16 h-16 bg-white rounded-full mx-auto p-1 shadow-md flex items-center justify-center overflow-hidden border border-teal-500/30">
+                    <img
+                      src={config.logoUrl || 'morbido-logo.png'}
+                      alt="Logo Preview"
+                      className="w-full h-full object-contain"
+                      onError={(e) => {
+                        (e.target as HTMLImageElement).src = 'morbido-logo.png';
+                      }}
+                    />
                   </div>
 
                   {/* Brand Titles */}
                   <div className="space-y-0.5">
                     <h4 className="font-black text-white text-base tracking-wide">{config.brandName || 'موربيدو'}</h4>
                     <p className="text-[11px] text-slate-400">{config.brandSub}</p>
-                    <p className="text-[10px] text-amber-400 font-medium pt-0.5">✦ {config.tagline} ✦</p>
+                    <p className="text-[10px] text-amber-400 font-medium pt-0.5">✦ {config.brandTagline || 'كل ما تحتاجه لنوم وراحة أفضل'} ✦</p>
                   </div>
 
                   {/* Divider */}

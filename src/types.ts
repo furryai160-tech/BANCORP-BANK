@@ -120,6 +120,7 @@ export interface WebQRConfig {
   brandSub: string;
   brandTagline: string;
   sectionLabel: string;
+  logoUrl?: string;
   pageUrl: string;
   
   phone: {

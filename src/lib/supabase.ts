@@ -1280,6 +1280,7 @@ export const DEFAULT_WEB_QR_CONFIG: WebQRConfig = {
   brandSub: 'لصناعة المراتب والمفروشات',
   brandTagline: 'كل ما تحتاجه لنوم وراحة أفضل',
   sectionLabel: 'تواصل معنا',
+  logoUrl: 'morbido-logo.png',
   pageUrl: 'https://www.morbido-bed.com',
   
   phone: {
