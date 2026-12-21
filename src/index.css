@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
   --font-sans: "Cairo", "Inter", ui-sans-serif, system-ui, sans-serif;
@@ -115,53 +116,256 @@ body {
 }
 
 /* ==========================================================
-   ADMIN DASHBOARD ULTRA-PREMIUM THEME & TYPOGRAPHY SYSTEM
+   ADMIN DASHBOARD ULTRA-PREMIUM LUXURY NAVY & CYAN THEME
    ========================================================== */
 .admin-dashboard-container {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
+  font-family: "Cairo", "Inter", ui-sans-serif, system-ui, sans-serif;
 }
 
-/* --- LIGHT MODE REFINEMENTS --- */
+/* --- LUXURY NAVY SIDEBAR (Matches GFCGH Luxury Identity) --- */
+.admin-dashboard-container .morbido-luxury-sidebar {
+  background: linear-gradient(180deg, #073B65 0%, #052A4A 100%) !important;
+  border-color: #144B7A !important;
+}
+
+.admin-dashboard-container .morbido-luxury-sidebar button {
+  border-radius: 0.75rem;
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  color: #E2F1FC !important;
+}
+
+.admin-dashboard-container .morbido-luxury-sidebar button svg {
+  color: #65BFC6 !important;
+}
+
+.admin-dashboard-container .morbido-luxury-sidebar button:hover:not(.bg-\[\#004D95\]) {
+  background-color: rgba(255, 255, 255, 0.1) !important;
+  color: #FFFFFF !important;
+}
+
+.admin-dashboard-container .morbido-luxury-sidebar button:hover:not(.bg-\[\#004D95\]) svg {
+  color: #FFFFFF !important;
+}
+
+/* Active sidebar item gradient pill */
+.admin-dashboard-container .morbido-luxury-sidebar button.bg-\[\#004D95\] {
+  background: linear-gradient(270deg, #0B82B8 0%, #1FA5C9 100%) !important;
+  color: #FFFFFF !important;
+  box-shadow: 0 6px 18px rgba(11, 130, 184, 0.38) !important;
+}
+
+.admin-dashboard-container .morbido-luxury-sidebar button.bg-\[\#004D95\] svg {
+  color: #FFFFFF !important;
+}
+
+/* Count / status badges inside sidebar */
+.admin-dashboard-container .morbido-luxury-sidebar button span.rounded-full,
+.admin-dashboard-container .morbido-luxury-sidebar button span.rounded-md {
+  background-color: rgba(255, 255, 255, 0.12) !important;
+  color: #FFFFFF !important;
+  border-color: rgba(255, 255, 255, 0.18) !important;
+}
+
+/* Group labels inside sidebar */
+.admin-dashboard-container .morbido-luxury-sidebar span.text-slate-400,
+.admin-dashboard-container .morbido-luxury-sidebar span.uppercase {
+  color: #65BFC6 !important;
+  letter-spacing: 0.02em;
+  font-weight: 800 !important;
+}
+
+/* Keep top logo header strip pure crisp white in ALL modes */
+.admin-dashboard-container .morbido-luxury-sidebar .keep-white,
+.admin-dashboard-container .morbido-luxury-sidebar .keep-white button {
+  background-color: #FFFFFF !important;
+  color: #073B65 !important;
+}
+
+.admin-dashboard-container .morbido-luxury-sidebar .keep-white button svg {
+  color: #073B65 !important;
+}
+
+/* --- LIGHT MODE LUXURY REFINEMENTS --- */
 .admin-dashboard-container.admin-light {
-  color: #0F172A;
+  color: #102F50;
+  background-color: #F4F8FC !important;
 }
 
-.admin-dashboard-container.admin-light h1,
-.admin-dashboard-container.admin-light h2,
-.admin-dashboard-container.admin-light h3,
-.admin-dashboard-container.admin-light h4,
-.admin-dashboard-container.admin-light strong {
-  color: #0F172A;
+.admin-dashboard-container.admin-light h1:not(.text-white),
+.admin-dashboard-container.admin-light h2:not(.text-white),
+.admin-dashboard-container.admin-light h3:not(.text-white),
+.admin-dashboard-container.admin-light h4:not(.text-white),
+.admin-dashboard-container.admin-light strong:not(.text-white) {
+  color: #073B65;
+}
+
+.admin-dashboard-container .keep-white {
+  background-color: #FFFFFF !important;
+  color: #073B65 !important;
+}
+
+.admin-dashboard-container .text-white,
+.admin-dashboard-container .text-white * {
+  color: #FFFFFF;
+}
+
+.admin-dashboard-container.admin-light .bg-white {
+  border-color: #E2EDF5;
+  box-shadow: 0 6px 22px rgba(7, 59, 101, 0.045);
 }
 
 .admin-dashboard-container.admin-light .text-muted-gray,
 .admin-dashboard-container.admin-light .text-gray-500,
 .admin-dashboard-container.admin-light .text-gray-400 {
-  color: #475569;
+  color: #4D6A88;
 }
 
 .admin-dashboard-container.admin-light input,
 .admin-dashboard-container.admin-light select,
 .admin-dashboard-container.admin-light textarea {
-  color: #0F172A;
-  background-color: #FFFFFF;
-  border-color: #CBD5E1;
+  color: #102F50;
+  background-color: #F7FAFD;
+  border-color: #DCEFFA;
+  border-radius: 0.75rem;
 }
 
 .admin-dashboard-container.admin-light input:focus,
 .admin-dashboard-container.admin-light select:focus,
 .admin-dashboard-container.admin-light textarea:focus {
-  border-color: #004D95;
-  outline: 2px solid rgba(0, 77, 149, 0.15);
+  background-color: #FFFFFF;
+  border-color: #075A8D;
+  outline: 2px solid rgba(101, 191, 198, 0.28);
 }
 
-/* --- DARK MODE ULTRA-PREMIUM CONTRAST --- */
+.admin-dashboard-container.admin-light table thead th,
+.admin-dashboard-container.admin-light table th {
+  background-color: #F7FAFD;
+  color: #4D6A88;
+  border-color: #E2EDF5;
+}
+
+/* ==========================================================
+   UNIFIED INNER-TAB PALETTE (All 19 Tabs Match Overview)
+   Navy: #073B65 | Mid: #075A8D | Cyan: #65BFC6 | Ice: #EAF5FC
+   ========================================================== */
+
+/* Light mode card & surface harmony */
+.admin-dashboard-container.admin-light main {
+  background-color: #F4F8FC !important;
+}
+
+.admin-dashboard-container.admin-light main .bg-gray-50,
+.admin-dashboard-container.admin-light main .bg-slate-50,
+.admin-dashboard-container.admin-light main .bg-zinc-50 {
+  background-color: #F4F8FC !important;
+  border-color: #DCEFFA !important;
+}
+
+.admin-dashboard-container.admin-light main .border-gray-100,
+.admin-dashboard-container.admin-light main .border-gray-200,
+.admin-dashboard-container.admin-light main .border-gray-300,
+.admin-dashboard-container.admin-light main .border-slate-100,
+.admin-dashboard-container.admin-light main .border-slate-200 {
+  border-color: #DCEFFA !important;
+}
+
+/* Unify old purple / indigo / violet / blue accents → Morbido Luxury Navy & Cyan */
+.admin-dashboard-container main .bg-indigo-600,
+.admin-dashboard-container main .bg-indigo-700,
+.admin-dashboard-container main .bg-purple-600,
+.admin-dashboard-container main .bg-purple-700,
+.admin-dashboard-container main .bg-violet-600,
+.admin-dashboard-container main .bg-blue-600,
+.admin-dashboard-container main .bg-blue-700,
+.admin-dashboard-container main .bg-\[\#004D95\],
+.admin-dashboard-container main .bg-sky-600 {
+  background: linear-gradient(135deg, #073B65 0%, #075A8D 100%) !important;
+  color: #FFFFFF !important;
+  border-color: #075A8D !important;
+}
+
+.admin-dashboard-container main .bg-indigo-50,
+.admin-dashboard-container main .bg-purple-50,
+.admin-dashboard-container main .bg-violet-50,
+.admin-dashboard-container main .bg-blue-50,
+.admin-dashboard-container main .bg-sky-50,
+.admin-dashboard-container main .bg-cyan-50 {
+  background-color: #EAF5FC !important;
+  border-color: #CBE6F6 !important;
+  color: #073B65 !important;
+}
+
+.admin-dashboard-container main .text-indigo-600,
+.admin-dashboard-container main .text-indigo-700,
+.admin-dashboard-container main .text-purple-600,
+.admin-dashboard-container main .text-purple-700,
+.admin-dashboard-container main .text-violet-600,
+.admin-dashboard-container main .text-blue-600,
+.admin-dashboard-container main .text-blue-700,
+.admin-dashboard-container main .text-primary,
+.admin-dashboard-container main .text-\[\#004D95\] {
+  color: #075A8D !important;
+}
+
+.admin-dashboard-container main .border-indigo-200,
+.admin-dashboard-container main .border-purple-200,
+.admin-dashboard-container main .border-violet-200,
+.admin-dashboard-container main .border-blue-200,
+.admin-dashboard-container main .border-sky-200,
+.admin-dashboard-container main .border-primary {
+  border-color: #9BD3E6 !important;
+}
+
+/* Dark mode harmony for inner tab soft banners & accents */
+.admin-dashboard-container.admin-dark main {
+  background-color: #051423 !important;
+}
+
+.admin-dashboard-container.admin-dark main .bg-indigo-50,
+.admin-dashboard-container.admin-dark main .bg-purple-50,
+.admin-dashboard-container.admin-dark main .bg-violet-50,
+.admin-dashboard-container.admin-dark main .bg-blue-50,
+.admin-dashboard-container.admin-dark main .bg-sky-50,
+.admin-dashboard-container.admin-dark main .bg-cyan-50 {
+  background-color: rgba(14, 58, 97, 0.45) !important;
+  border-color: #1E4D78 !important;
+  color: #DCEFFA !important;
+}
+
+.admin-dashboard-container.admin-dark main .text-indigo-600,
+.admin-dashboard-container.admin-dark main .text-indigo-700,
+.admin-dashboard-container.admin-dark main .text-purple-600,
+.admin-dashboard-container.admin-dark main .text-purple-700,
+.admin-dashboard-container.admin-dark main .text-violet-600,
+.admin-dashboard-container.admin-dark main .text-blue-600,
+.admin-dashboard-container.admin-dark main .text-blue-700,
+.admin-dashboard-container.admin-dark main .text-primary,
+.admin-dashboard-container.admin-dark main .text-\[\#004D95\] {
+  color: #65BFC6 !important;
+}
+
+.admin-dashboard-container main .rounded-2xl {
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+/* Primary buttons inside Light & Dark Admin Dashboard */
+.admin-dashboard-container .bg-primary {
+  background: linear-gradient(135deg, #073B65 0%, #075A8D 100%) !important;
+}
+
+/* --- DARK MODE LUXURY NAVY CONTRAST --- */
 .admin-dashboard-container.admin-dark,
 .admin-dashboard-container.dark {
-  color: #F8FAFC;
-  background-color: #0B1120;
+  color: #DCEFFA;
+  background-color: #051423 !important;
+}
+
+.admin-dashboard-container.admin-dark .morbido-luxury-sidebar {
+  background: linear-gradient(180deg, #06182A 0%, #04101D 100%) !important;
+  border-color: #1B3E62 !important;
 }
 
 /* Headings & Texts in Dark Mode */
@@ -176,7 +380,7 @@ body {
 .admin-dashboard-container.admin-dark .text-gray-700,
 .admin-dashboard-container.admin-dark .text-slate-900,
 .admin-dashboard-container.admin-dark .text-slate-800 {
-  color: #F8FAFC !important;
+  color: #F0F7FC !important;
 }
 
 .admin-dashboard-container.admin-dark p,
@@ -185,34 +389,34 @@ body {
 .admin-dashboard-container.admin-dark .text-gray-500,
 .admin-dashboard-container.admin-dark .text-slate-600,
 .admin-dashboard-container.admin-dark .text-slate-500 {
-  color: #94A3B8 !important;
+  color: #A4C3DC !important;
 }
 
 .admin-dashboard-container.admin-dark .text-gray-400,
 .admin-dashboard-container.admin-dark .text-slate-400 {
-  color: #CBD5E1 !important;
+  color: #84A7C4 !important;
 }
 
 /* Cards & Surfaces in Dark Mode */
-.admin-dashboard-container.admin-dark .bg-white {
-  background-color: #1E293B !important;
-  color: #F8FAFC !important;
-  border-color: #334155 !important;
+.admin-dashboard-container.admin-dark .bg-white:not(.keep-white) {
+  background-color: #0B233D !important;
+  color: #DCEFFA !important;
+  border-color: #1B3E62 !important;
 }
 
 .admin-dashboard-container.admin-dark .bg-gray-50,
 .admin-dashboard-container.admin-dark .bg-slate-50,
 .admin-dashboard-container.admin-dark .bg-zinc-50 {
-  background-color: #0F172A !important;
-  color: #F1F5F9 !important;
-  border-color: #334155 !important;
+  background-color: #06182A !important;
+  color: #DCEFFA !important;
+  border-color: #1B3E62 !important;
 }
 
 .admin-dashboard-container.admin-dark .bg-gray-100,
 .admin-dashboard-container.admin-dark .bg-slate-100 {
-  background-color: #334155 !important;
-  color: #F8FAFC !important;
-  border-color: #475569 !important;
+  background-color: #14395E !important;
+  color: #F0F7FC !important;
+  border-color: #1E4770 !important;
 }
 
 .admin-dashboard-container.admin-dark .bg-blue-50,

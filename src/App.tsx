@@ -25,6 +25,11 @@ import FavoritesDrawer from './components/FavoritesDrawer';
 import ISOBanner from './components/ISOBanner';
 import PWAInstallPrompt from './components/PWAInstallPrompt';
 import OrderTrackingModal from './components/OrderTrackingModal';
+import { useTheme } from './themes/ThemeProvider';
+import { resolveActiveTheme } from './themes/themeResolver';
+import { DEFAULT_THEME_ID } from './themes/registry';
+
+const LazyGfcghLuxuryApp = React.lazy(() => import('./themes/gfcgh-luxury/GfcghLuxuryApp.jsx'));
 
 import { Product, CartItem, Order, Coupon, ShippingConfig, CustomSizePricingConfig } from './types';
 import { INITIAL_PRODUCTS, CATEGORIES, DEFAULT_SHIPPING_CONFIG, DEFAULT_CUSTOM_SIZE_CONFIG, INITIAL_REVIEWS, getProductAvailableSizes } from './data';
@@ -86,6 +91,9 @@ const DEFAULT_PHRASES = {
 };
 
 export default function App() {
+  const { activeThemeId, deletedThemeIds } = useTheme();
+  const activeTheme = resolveActiveTheme(activeThemeId, deletedThemeIds);
+
   // --- States ---
   const [products, setProducts] = useState<Product[]>(() => {
     const { products: cachedProds } = getProductsWithCache();
@@ -1199,8 +1207,8 @@ export default function App() {
       case 'reviews':
         return (
           <div key="sec-reviews" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 w-full">
-            <CustomerReviews 
-              reviews={reviews.length > 0 ? reviews : INITIAL_REVIEWS} 
+            <CustomerReviews
+              reviews={reviews.length > 0 ? reviews : INITIAL_REVIEWS}
               onAddReview={handleUpdateReviews}
             />
           </div>
@@ -1228,6 +1236,48 @@ export default function App() {
 
   // Dedicated Full Standalone Page View for Admin Dashboard (صفحة كاملة مستقلة)
   if (isAdminDashboardOpen) {
+    const handleUpdateProductsAll = (newProds: Product[]) => {
+      setProducts(newProds);
+      const updatedMeta = saveProductsToCache(newProds);
+      setCacheMetadata(updatedMeta);
+      syncProductsToSupabase(newProds);
+      if (typeof BroadcastChannel !== 'undefined') {
+        try {
+          const bc = new BroadcastChannel('morbido_store_sync');
+          bc.postMessage({ type: 'PRODUCTS_UPDATED', products: newProds });
+          bc.close();
+        } catch (e) { }
+      }
+    };
+
+    const handleResetCacheAll = () => {
+      const { products: resetProds, metadata } = forceResetCache();
+      setProducts(resetProds);
+      setCacheMetadata(metadata);
+      syncProductsToSupabase(resetProds);
+      if (typeof BroadcastChannel !== 'undefined') {
+        try {
+          const bc = new BroadcastChannel('morbido_store_sync');
+          bc.postMessage({ type: 'PRODUCTS_UPDATED', products: resetProds });
+          bc.close();
+        } catch (e) { }
+      }
+      triggerToast('تمت إعادة تهيئة ومزامنة الذاكرة المؤقتة لمنتجات المتجر بنجاح!');
+    };
+
+    const handleUpdatePhrasesAll = (newPhrases: Record<string, string>) => {
+      setSitePhrases(newPhrases);
+      localStorage.setItem('morbido_site_phrases', JSON.stringify(newPhrases));
+      syncSitePhrasesToSupabase(newPhrases);
+      if (typeof BroadcastChannel !== 'undefined') {
+        try {
+          const bc = new BroadcastChannel('morbido_store_sync');
+          bc.postMessage({ type: 'PHRASES_UPDATED', phrases: newPhrases });
+          bc.close();
+        } catch (e) { }
+      }
+    };
+
     return (
       <div className="min-h-screen bg-[#F8FAFC]">
         {/* Toast Alert */}
@@ -1242,48 +1292,12 @@ export default function App() {
           isOpen={isAdminDashboardOpen}
           onClose={closeAdminDashboard}
           products={products}
-          onUpdateProducts={(newProds) => {
-            setProducts(newProds);
-            const updatedMeta = saveProductsToCache(newProds);
-            setCacheMetadata(updatedMeta);
-            syncProductsToSupabase(newProds);
-            if (typeof BroadcastChannel !== 'undefined') {
-              try {
-                const bc = new BroadcastChannel('morbido_store_sync');
-                bc.postMessage({ type: 'PRODUCTS_UPDATED', products: newProds });
-                bc.close();
-              } catch (e) { }
-            }
-          }}
+          onUpdateProducts={handleUpdateProductsAll}
           cacheMetadata={cacheMetadata}
-          onForceResetCache={() => {
-            const { products: resetProds, metadata } = forceResetCache();
-            setProducts(resetProds);
-            setCacheMetadata(metadata);
-            syncProductsToSupabase(resetProds);
-            if (typeof BroadcastChannel !== 'undefined') {
-              try {
-                const bc = new BroadcastChannel('morbido_store_sync');
-                bc.postMessage({ type: 'PRODUCTS_UPDATED', products: resetProds });
-                bc.close();
-              } catch (e) { }
-            }
-            triggerToast('تمت إعادة تهيئة ومزامنة الذاكرة المؤقتة لمنتجات المتجر بنجاح!');
-          }}
+          onForceResetCache={handleResetCacheAll}
           triggerToast={triggerToast}
           sitePhrases={sitePhrases}
-          onUpdatePhrases={(newPhrases) => {
-            setSitePhrases(newPhrases);
-            localStorage.setItem('morbido_site_phrases', JSON.stringify(newPhrases));
-            syncSitePhrasesToSupabase(newPhrases);
-            if (typeof BroadcastChannel !== 'undefined') {
-              try {
-                const bc = new BroadcastChannel('morbido_store_sync');
-                bc.postMessage({ type: 'PHRASES_UPDATED', phrases: newPhrases });
-                bc.close();
-              } catch (e) { }
-            }
-          }}
+          onUpdatePhrases={handleUpdatePhrasesAll}
           currentUser={currentUser}
           reviews={reviews}
           onUpdateReviews={handleUpdateReviews}
@@ -1293,6 +1307,84 @@ export default function App() {
           onUpdateShippingConfig={handleUpdateShippingConfig}
           customSizeConfig={customSizeConfig}
           onUpdateCustomSizeConfig={handleUpdateCustomSizeConfig}
+        />
+      </div>
+    );
+  }
+
+  // Alternate Storefront Theme View (e.g. GFCGH Luxury)
+  if (activeTheme.id !== DEFAULT_THEME_ID) {
+    return (
+      <div className="min-h-screen relative">
+        {toastMessage && (
+          <div className="fixed bottom-20 md:bottom-6 right-6 bg-charcoal text-white px-5 py-3 rounded-xl shadow-2xl z-[99999] flex items-center gap-2 border-l-4 border-primary text-xs sm:text-sm font-sans">
+            <Check className="w-4 h-4 text-primary shrink-0" />
+            <span>{toastMessage}</span>
+          </div>
+        )}
+
+        <React.Suspense
+          fallback={
+            <div className="min-h-screen flex flex-col items-center justify-center bg-[#F4F8FC] text-[#073B65] gap-3 font-sans" dir="rtl">
+              <div className="w-10 h-10 border-4 border-[#073B65]/20 border-t-[#073B65] rounded-full animate-spin" />
+              <p className="text-sm font-bold">جاري تحميل التصميم {activeTheme.nameAr}...</p>
+            </div>
+          }
+        >
+          {activeTheme.id === 'gfcgh-luxury' && (
+            <LazyGfcghLuxuryApp
+              storeProducts={products}
+              storeReviews={reviews}
+              storeCoupons={coupons}
+              storeShippingConfig={shippingConfig}
+              storeSitePhrases={sitePhrases}
+              currentUser={currentUser}
+              onAuthSuccess={handleAuthSuccess}
+              onLogout={handleLogout}
+              onOpenAdmin={openAdminDashboard}
+              onOpenWarranty={() => openWarrantyModal()}
+              onOpenTracking={(q?: string) => openTrackingModal(q)}
+              onOrderCreated={handleOrderSuccess}
+            />
+          )}
+        </React.Suspense>
+
+        {/* Primary Template Services: Warranty Activation & Order Tracking */}
+        {isWarrantyOpen && (
+          <WarrantyModal
+            prefilledInfo={scannedWarrantyInfo}
+            currentUser={currentUser}
+            onClose={closeWarrantyModal}
+          />
+        )}
+
+        <OrderTrackingModal
+          isOpen={isTrackingOpen}
+          onClose={closeTrackingModal}
+          initialQuery={trackingSearchQuery}
+          onOpenWarranty={() => openWarrantyModal()}
+        />
+
+        {/* Primary AI Agent Chatbot */}
+        <AIChatbot />
+
+        {/* Floating Admin Quick-Access Button to always allow switching/managing themes */}
+        {(currentUser?.isAdmin || currentUser?.isDesigner || currentUser?.role === 'admin' || currentUser?.role === 'designer') && (
+          <button
+            type="button"
+            onClick={openAdminDashboard}
+            className="fixed bottom-5 right-5 z-[9998] bg-[#073B65] hover:bg-[#004D95] text-white px-4 py-2.5 rounded-full shadow-2xl border border-white/20 flex items-center gap-2 text-xs font-extrabold cursor-pointer transition-transform hover:scale-105"
+            title="فتح لوحة التحكم وتبديل التصميم"
+          >
+            <Settings className="w-4 h-4 text-amber-300" />
+            <span>لوحة التحكم / تغيير التصميم</span>
+          </button>
+        )}
+
+        <AuthModal
+          isOpen={isAuthOpen}
+          onClose={closeAuthModal}
+          onAuthSuccess={handleAuthSuccess}
         />
       </div>
     );
@@ -1464,8 +1556,8 @@ export default function App() {
                     key={i}
                     onClick={() => handlePageChange(i + 1)}
                     className={`w-10 h-10 flex items-center justify-center rounded-lg font-bold text-xs sm:text-sm transition-all cursor-pointer ${currentPage === i + 1
-                        ? 'bg-primary text-white shadow-md'
-                        : 'bg-white border border-border-light text-muted-gray hover:border-primary hover:text-primary'
+                      ? 'bg-primary text-white shadow-md'
+                      : 'bg-white border border-border-light text-muted-gray hover:border-primary hover:text-primary'
                       }`}
                   >
                     {(i + 1).toLocaleString('ar-EG')}
@@ -1498,8 +1590,8 @@ export default function App() {
                   <button
                     onClick={() => navigateCategory('best-sellers')}
                     className={`w-full flex items-center justify-between p-2.5 rounded-lg transition-all text-sm cursor-pointer ${selectedCategory === 'best-sellers'
-                        ? 'bg-primary text-white font-bold'
-                        : 'text-secondary hover:bg-gray-50'
+                      ? 'bg-primary text-white font-bold'
+                      : 'text-secondary hover:bg-gray-50'
                       }`}
                   >
                     <TrendingUp className="w-4 h-4" />
@@ -1510,8 +1602,8 @@ export default function App() {
                   <button
                     onClick={() => navigateCategory('pillows')}
                     className={`w-full flex items-center justify-between p-2.5 rounded-lg transition-all text-sm cursor-pointer ${selectedCategory === 'pillows'
-                        ? 'bg-primary text-white font-bold'
-                        : 'text-secondary hover:bg-gray-50'
+                      ? 'bg-primary text-white font-bold'
+                      : 'text-secondary hover:bg-gray-50'
                       }`}
                   >
                     <Moon className="w-4 h-4" />
@@ -1522,8 +1614,8 @@ export default function App() {
                   <button
                     onClick={() => navigateCategory('bedding')}
                     className={`w-full flex items-center justify-between p-2.5 rounded-lg transition-all text-sm cursor-pointer ${selectedCategory === 'bedding'
-                        ? 'bg-primary text-white font-bold'
-                        : 'text-secondary hover:bg-gray-50'
+                      ? 'bg-primary text-white font-bold'
+                      : 'text-secondary hover:bg-gray-50'
                       }`}
                   >
                     <Sparkles className="w-4 h-4" />
@@ -1534,8 +1626,8 @@ export default function App() {
                   <button
                     onClick={() => navigateCategory('mattresses')}
                     className={`w-full flex items-center justify-between p-2.5 rounded-lg transition-all text-sm cursor-pointer ${selectedCategory === 'mattresses'
-                        ? 'bg-primary text-white font-bold'
-                        : 'text-secondary hover:bg-gray-50'
+                      ? 'bg-primary text-white font-bold'
+                      : 'text-secondary hover:bg-gray-50'
                       }`}
                   >
                     <Bed className="w-4 h-4" />

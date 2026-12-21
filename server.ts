@@ -8,9 +8,41 @@ import { createServer as createViteServer } from "vite";
 dotenv.config();
 
 const app = express();
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
 
-app.use(express.json());
+// Security hardening: hide Express signature, add security headers, limit JSON payload size
+app.disable("x-powered-by");
+app.use((req, res, next) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("X-Frame-Options", "SAMEORIGIN");
+  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+  next();
+});
+app.use(express.json({ limit: "1mb" }));
+
+// Lightweight in-memory rate limiter for /api routes (120 req/min per IP)
+const apiRateBuckets = new Map<string, { count: number; resetAt: number }>();
+app.use("/api", (req, res, next) => {
+  const ip = req.ip || req.socket.remoteAddress || "unknown";
+  const now = Date.now();
+  const bucket = apiRateBuckets.get(ip);
+  if (!bucket || now > bucket.resetAt) {
+    apiRateBuckets.set(ip, { count: 1, resetAt: now + 60_000 });
+    return next();
+  }
+  if (bucket.count >= 120) {
+    return res.status(429).json({ error: "Too many requests. Please slow down." });
+  }
+  bucket.count += 1;
+  return next();
+});
+setInterval(() => {
+  const now = Date.now();
+  for (const [ip, bucket] of apiRateBuckets.entries()) {
+    if (now > bucket.resetAt) apiRateBuckets.delete(ip);
+  }
+}, 5 * 60_000).unref();
 
 // Initialize server-side Gemini Client
 // We use process.env.GEMINI_API_KEY and specify user-agent: 'aistudio-build'

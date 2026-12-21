@@ -18,6 +18,9 @@ import { fetchFawaterkLiveStats, FawaterkLiveReport, checkFawaterkInvoiceStatus 
 import * as XLSX from 'xlsx';
 import QRCode from 'qrcode';
 import { WebQRManagementTab } from './WebQRManagementTab';
+import ThemeManagerTab from './admin/ThemeManagerTab';
+import AdminLuxuryOverview from './admin/AdminLuxuryOverview';
+import { Palette, ChevronDown } from 'lucide-react';
 
 
 function buildProductQrContent(p: Product, sizeName?: string) {
@@ -475,10 +478,19 @@ export default function AdminDashboardModal({
       if (permissions.canManageUsers) return 'users';
       return 'orders';
     }
-    return 'orders';
+    return 'overview';
   };
 
   const [activeTab, setActiveTab] = useState<string>(getInitialTab);
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({
+    analytics: true,
+    sales: true,
+    catalog: true,
+    marketing: false,
+    settings: false,
+  });
+  const toggleGroup = (key: string) =>
+    setOpenGroups((prev) => ({ ...prev, [key]: !prev[key] }));
 
   // Dark/Light Theme mode for Admin Dashboard
   const [dashboardTheme, setDashboardTheme] = useState<'light' | 'dark'>(() => {
@@ -2773,59 +2785,68 @@ ${itemsText}
       )}
 
       {/* 3. Dedicated Sidebar Navigation (Full Height) */}
-      <aside className={`fixed md:static top-0 right-0 bottom-0 w-72 md:w-72 bg-[#0F172A] text-slate-200 z-50 md:z-auto flex flex-col border-l border-slate-800/80 shadow-xl md:shadow-none transition-transform duration-300 ease-in-out shrink-0 ${
+      <aside className={`morbido-luxury-sidebar fixed md:static top-0 right-0 bottom-0 w-72 md:w-72 bg-[#073B65] text-[#DCEFFA] z-50 md:z-auto flex flex-col border-l border-[#144B7A] shadow-2xl md:shadow-none transition-transform duration-300 ease-in-out shrink-0 ${
         isMobileSidebarOpen ? 'translate-x-0' : 'translate-x-full md:translate-x-0'
       }`}>
-        {/* Brand & User Header */}
-        <div className="p-4 border-b border-slate-800 space-y-3 shrink-0 bg-slate-900/60">
+        {/* Crisp White Brand Header (matches mockup) */}
+        <div className="keep-white bg-white px-4 py-3.5 border-b border-[#E2EDF5] shrink-0">
           <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-xl bg-[#004D95] flex items-center justify-center text-white font-black text-base shadow-xs">
-                M
-              </div>
-              <div>
-                <h2 className="font-bold text-sm text-white tracking-wide">لوحة تحكم موربيدو</h2>
-                <div className="flex items-center gap-1.5 mt-0.5">
-                  <span className="w-2 h-2 rounded-full bg-emerald-400" />
-                  <span className="text-[10px] font-medium text-emerald-400">متصل بالنظام</span>
-                </div>
-              </div>
-            </div>
+            <button
+              type="button"
+              onClick={() => { setActiveTab('overview'); setIsMobileSidebarOpen(false); }}
+              className="flex items-center gap-2 cursor-pointer"
+            >
+              <svg viewBox="0 0 64 56" className="w-10 h-9 shrink-0" fill="none" aria-hidden="true">
+                <path d="M12 31C12 18.85 21.85 9 34 9C43.1 9 50.9 14.5 54.2 22.3C49.5 18.5 43.2 16.5 36.4 17.5C26.5 19 19.6 26.8 18.8 35.8C14.7 35 12 33.2 12 31Z" fill="#073B65" />
+                <path d="M6 39.5C15.5 34 25.5 46 37 42C45 39.2 52 32.5 58 29.5" stroke="#075A8D" strokeWidth="3.5" strokeLinecap="round" />
+                <path d="M11 46C21 40.5 31 50.5 44 45.5C50 43.2 54.5 39 58 35.5" stroke="#65BFC6" strokeWidth="3" strokeLinecap="round" />
+              </svg>
+              <span className="flex flex-col leading-none text-left" dir="ltr">
+                <span className="font-serif italic font-bold text-xl text-[#073B65]">morbido</span>
+                <span className="text-[8px] font-bold tracking-[0.28em] text-[#65BFC6]">MATTRESS</span>
+              </span>
+            </button>
 
             <button
               type="button"
               onClick={() => setIsMobileSidebarOpen(false)}
-              className="p-1 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white md:hidden cursor-pointer"
+              className="p-1 rounded-lg hover:bg-slate-100 text-[#073B65] md:hidden cursor-pointer"
             >
               <X className="w-5 h-5" />
             </button>
-          </div>
-
-          {/* User Role Card */}
-          <div className="bg-slate-800/80 rounded-xl p-2.5 border border-slate-700/60 flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-slate-700/80 text-blue-300 flex items-center justify-center font-bold text-xs shrink-0">
-              <ShieldCheck className="w-4 h-4 text-blue-400" />
-            </div>
-            <div className="flex-1 min-w-0">
-              <p className="text-xs font-semibold text-white truncate">
-                {currentUser?.name || (isDesigner ? 'المصمم المعتمد' : 'مدير النظام')}
-              </p>
-              <p className="text-[10px] text-slate-400 truncate">
-                {isDesigner ? 'صلاحيات التصميم والتحكم' : isStaff ? 'فريق العمل والمبيعات' : 'الإدارة العامة الكاملة (Super Admin)'}
-              </p>
-            </div>
           </div>
         </div>
 
         {/* Categorized Menu Links (Scrollable Sidebar) */}
         <div className="flex-1 overflow-y-auto p-3 space-y-4 scrollbar-thin scrollbar-thumb-slate-800">
+          {!isDesigner && (
+            <button
+              type="button"
+              onClick={() => { setActiveTab('overview'); setIsMobileSidebarOpen(false); }}
+              className={`w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                activeTab === 'overview'
+                  ? 'bg-[#004D95] text-white shadow-sm'
+                  : 'text-[#DCEFFA] hover:bg-white/10'
+              }`}
+            >
+              <Home className="w-4 h-4 shrink-0" />
+              <span>لوحة التحكم</span>
+            </button>
+          )}
           
           {/* Group 1: التحليلات والمتابعة (للأدمن والموظفين فقط) */}
           {!isDesigner && (
             <div className="space-y-1">
-              <span className="text-[10px] font-bold text-slate-400 px-3 uppercase tracking-wider block">
-                التحليلات والمتابعة
-              </span>
+              <button
+                type="button"
+                onClick={() => toggleGroup('analytics')}
+                className="w-full flex items-center justify-between px-3 py-1.5 rounded-lg text-[11px] font-extrabold text-[#65BFC6] hover:bg-white/10 transition-colors cursor-pointer"
+              >
+                <span className="uppercase tracking-wider">التحليلات والمتابعة</span>
+                <ChevronDown className={`w-4 h-4 transition-transform duration-200 ${openGroups.analytics ? 'rotate-180' : ''}`} />
+              </button>
+              {openGroups.analytics && (
+              <>
 
               {(isAdmin || permissions.canManageOrders) && (
                 <button
@@ -2863,15 +2884,24 @@ ${itemsText}
                   </span>
                 </button>
               )}
+              </>
+              )}
             </div>
           )}
 
           {/* Group 2: المبيعات والفواتير (للأدمن والموظفين فقط) */}
           {!isDesigner && (
             <div className="space-y-1">
-              <span className="text-[10px] font-bold text-slate-400 px-3 uppercase tracking-wider block">
-                المبيعات والفواتير
-              </span>
+              <button
+                type="button"
+                onClick={() => toggleGroup('sales')}
+                className="w-full flex items-center justify-between px-3 py-1.5 rounded-lg text-[11px] font-extrabold text-[#65BFC6] hover:bg-white/10 transition-colors cursor-pointer"
+              >
+                <span className="uppercase tracking-wider">المبيعات والفواتير</span>
+                <ChevronDown className={`w-4 h-4 transition-transform duration-200 ${openGroups.sales ? 'rotate-180' : ''}`} />
+              </button>
+              {openGroups.sales && (
+              <>
 
               {(isAdmin || permissions.canManageOrders) && (
                 <button
@@ -2912,14 +2942,23 @@ ${itemsText}
                   </span>
                 </button>
               )}
+              </>
+              )}
             </div>
           )}
 
           {/* Group 3: المنتجات والكتالوج */}
           <div className="space-y-1">
-            <span className="text-[10px] font-bold text-slate-400 px-3 uppercase tracking-wider block">
-              الكتالوج والمخزون
-            </span>
+            <button
+              type="button"
+              onClick={() => toggleGroup('catalog')}
+              className="w-full flex items-center justify-between px-3 py-1.5 rounded-lg text-[11px] font-extrabold text-[#65BFC6] hover:bg-white/10 transition-colors cursor-pointer"
+            >
+              <span className="uppercase tracking-wider">الكتالوج والمخزون</span>
+              <ChevronDown className={`w-4 h-4 transition-transform duration-200 ${openGroups.catalog ? 'rotate-180' : ''}`} />
+            </button>
+            {openGroups.catalog && (
+            <>
 
             {!isDesigner && (isAdmin || permissions.canManageProducts) && (
               <button
@@ -2977,6 +3016,8 @@ ${itemsText}
                 </div>
               </button>
             )}
+            </>
+            )}
           </div>
 
           {/* Group 4: التسويق والمتجر */}
@@ -3001,14 +3042,36 @@ ${itemsText}
                   <span>إدارة وتعديل نصوص وعبارات الموقع</span>
                 </div>
               </button>
+
+              <button
+                type="button"
+                onClick={() => { setActiveTab('themes'); setIsMobileSidebarOpen(false); }}
+                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-medium transition-all cursor-pointer ${
+                  activeTab === 'themes'
+                    ? 'bg-[#004D95] text-white shadow-xs font-semibold'
+                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  <Palette className={`w-4 h-4 ${activeTab === 'themes' ? 'text-amber-400' : 'text-slate-400'}`} />
+                  <span>تصاميم الواجهة (Themes)</span>
+                </div>
+              </button>
             </div>
           )}
 
           {/* Group 4: التسويق والمتجر */}
           <div className="space-y-1">
-            <span className="text-[10px] font-bold text-slate-400 px-3 uppercase tracking-wider block">
-              التسويق وإعدادات المتجر
-            </span>
+            <button
+              type="button"
+              onClick={() => toggleGroup('marketing')}
+              className="w-full flex items-center justify-between px-3 py-1.5 rounded-lg text-[11px] font-extrabold text-[#65BFC6] hover:bg-white/10 transition-colors cursor-pointer"
+            >
+              <span className="uppercase tracking-wider">التسويق وإعدادات المتجر</span>
+              <ChevronDown className={`w-4 h-4 transition-transform duration-200 ${openGroups.marketing ? 'rotate-180' : ''}`} />
+            </button>
+            {openGroups.marketing && (
+            <>
 
             {(isAdmin || isDesigner || permissions.canManageCoupons) && (
               <button
@@ -3090,20 +3153,37 @@ ${itemsText}
             )}
 
             {!isDesigner && (isAdmin || permissions.canManagePhrases) && (
-              <button
-                type="button"
-                onClick={() => { setActiveTab('designer_phrases'); setIsMobileSidebarOpen(false); }}
-                className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium transition-all cursor-pointer ${
-                  activeTab === 'designer_phrases'
-                    ? 'bg-[#004D95] text-white shadow-xs font-semibold'
-                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                }`}
-              >
-                <div className="flex items-center gap-2.5">
-                  <Settings className={`w-4 h-4 ${activeTab === 'designer_phrases' ? 'text-white' : 'text-slate-400'}`} />
-                  <span>نصوص وبانرات الموقع</span>
-                </div>
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => { setActiveTab('designer_phrases'); setIsMobileSidebarOpen(false); }}
+                  className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium transition-all cursor-pointer ${
+                    activeTab === 'designer_phrases'
+                      ? 'bg-[#004D95] text-white shadow-xs font-semibold'
+                      : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5">
+                    <Settings className={`w-4 h-4 ${activeTab === 'designer_phrases' ? 'text-white' : 'text-slate-400'}`} />
+                    <span>نصوص وبانرات الموقع</span>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => { setActiveTab('themes'); setIsMobileSidebarOpen(false); }}
+                  className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium transition-all cursor-pointer ${
+                    activeTab === 'themes'
+                      ? 'bg-[#004D95] text-white shadow-xs font-semibold'
+                      : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5">
+                    <Palette className={`w-4 h-4 ${activeTab === 'themes' ? 'text-amber-300' : 'text-slate-400'}`} />
+                    <span>تصاميم الواجهة (Themes)</span>
+                  </div>
+                </button>
+              </>
             )}
 
             {(isAdmin || isDesigner || permissions.canManagePhrases) && (
@@ -3125,13 +3205,22 @@ ${itemsText}
                 </span>
               </button>
             )}
+            </>
+            )}
           </div>
 
           {/* Group 5: الحسابات والأمان */}
           <div className="space-y-1">
-            <span className="text-[10px] font-bold text-slate-400 px-3 uppercase tracking-wider block">
-              الحسابات والأمان
-            </span>
+            <button
+              type="button"
+              onClick={() => toggleGroup('settings')}
+              className="w-full flex items-center justify-between px-3 py-1.5 rounded-lg text-[11px] font-extrabold text-[#65BFC6] hover:bg-white/10 transition-colors cursor-pointer"
+            >
+              <span className="uppercase tracking-wider">الحسابات والأمان</span>
+              <ChevronDown className={`w-4 h-4 transition-transform duration-200 ${openGroups.settings ? 'rotate-180' : ''}`} />
+            </button>
+            {openGroups.settings && (
+            <>
 
             {!isDesigner && isAdmin && (
               <button
@@ -3222,15 +3311,28 @@ ${itemsText}
                 </div>
               </button>
             )}
+            </>
+            )}
           </div>
         </div>
 
-        {/* Sidebar Footer: Return to Store */}
-        <div className="p-3.5 border-t border-slate-800 shrink-0 bg-slate-900/60">
+        {/* Sidebar Footer: Dream Better Card + Return to Store */}
+        <div className="p-3 border-t border-white/10 shrink-0 space-y-2.5 bg-[#052A4A]/70">
+          <div className="relative h-24 rounded-2xl overflow-hidden border border-white/15 bg-[#0A2F52]">
+            <img
+              src="/themes/gfcgh-luxury/images/mattress_navy_studio_1797793699651.jpg"
+              alt="Morbido Dream Better"
+              className="w-full h-full object-cover opacity-85"
+            />
+            <div className="absolute inset-0 bg-gradient-to-t from-[#052A4A]/95 via-[#073B65]/35 to-transparent flex flex-col justify-end p-2.5 text-center">
+              <span className="text-[11px] font-extrabold tracking-widest text-white" dir="ltr">MORBIDO</span>
+              <span className="text-[9px] font-semibold text-[#65BFC6]" dir="ltr">Dream Better</span>
+            </div>
+          </div>
           <button
             type="button"
             onClick={onClose}
-            className="w-full bg-[#004D95] hover:bg-[#003B73] text-white py-2.5 px-3.5 rounded-xl font-semibold text-xs transition-all flex items-center justify-center gap-2 active:scale-95 cursor-pointer shadow-xs"
+            className="w-full bg-white/10 hover:bg-white/20 text-white py-2.5 px-3.5 rounded-xl font-semibold text-xs transition-all flex items-center justify-center gap-2 active:scale-95 cursor-pointer"
           >
             <Store className="w-4 h-4" />
             <span>العودة للمتجر</span>
@@ -3277,7 +3379,8 @@ ${itemsText}
                    activeTab === 'users' ? 'فريق العمل والصلاحيات' :
                    activeTab === 'gemini_key' ? 'مفتاح Gemini API' :
                    activeTab === 'telegram' ? 'إشعارات تلجرام' :
-                   activeTab === 'designer_phrases' ? 'نصوص وبانرات المتجر' : 'لوحة التحكم'}
+                   activeTab === 'designer_phrases' ? 'نصوص وبانرات المتجر' :
+                   activeTab === 'themes' ? 'تصاميم الواجهة الأمامية' : 'لوحة التحكم'}
                 </span>
               </div>
               <h1 className={`text-sm sm:text-base md:text-lg font-bold mt-0.5 ${
@@ -3298,6 +3401,7 @@ ${itemsText}
                 {activeTab === 'gemini_key' && 'مفتاح الذكاء الاصطناعي للبوت'}
                 {activeTab === 'telegram' && 'إعدادات إشعارات تلجرام للطلبات'}
                 {activeTab === 'designer_phrases' && 'نصوص وعناوين وبانرات المتجر'}
+                {activeTab === 'themes' && 'إدارة وتفعيل تصاميم الواجهة الأمامية (Themes)'}
                 {activeTab === 'security' && 'الأمان وتغيير بيانات الدخول'}
                 {activeTab === 'designer_security' && 'أمان حساب المصمم'}
               </h1>
@@ -7906,6 +8010,24 @@ ${itemsText}
 
               </div>
 
+            </div>
+          )}
+
+          {/* TAB: LUXURY OVERVIEW */}
+          {activeTab === 'overview' && (
+            <AdminLuxuryOverview
+              orders={orders}
+              products={products}
+              reviews={reviews}
+              currentUserName={currentUser?.name}
+              onNavigateTab={(tabId) => { setActiveTab(tabId); setIsMobileSidebarOpen(false); }}
+            />
+          )}
+
+          {/* TAB: THEMES MANAGER */}
+          {activeTab === 'themes' && (
+            <div className="text-right animate-in fade-in duration-300">
+              <ThemeManagerTab triggerToast={triggerToast} />
             </div>
           )}
 

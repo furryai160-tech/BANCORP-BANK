@@ -8,3 +8,10 @@ coverage/
 !.env.example
 .env
 .vercel
+morbido-deploy-only.zip
+gfcgh-main/
+gfcgh-main.zip
+release-deploy/
+
+.vercel
+.env*
