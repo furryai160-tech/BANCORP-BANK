@@ -1691,10 +1691,58 @@ export default function App({
   // ============================================================================
   const renderHome = () => {
     const slide = heroSlides[heroSlide];
+    const useNewBanners = storeSitePhrases?.hero_slider_mode === 'new_banners';
+    const newBanners = [
+      { src: '/hero/hero-slide-01.jpg', alt: 'موربيدو — راحة تستحقها كل ليلة', target: () => navigate('products', { category: 'all' }) },
+      { src: '/hero/hero-slide-02.jpg', alt: 'موربيدو — نوم أعمق.. راحة أفضل', target: () => navigate('products', { category: 'pillows' }) },
+      { src: '/hero/hero-slide-03.jpg', alt: 'موربيدو — اختيارك الذكي.. لراحة تدوم', target: () => navigate('products', { category: 'pillows' }) },
+    ];
+    const activeNewBanner = newBanners[heroSlide % newBanners.length];
 
     return (
       <main>
         {/* 1. LUXURY HERO SECTION */}
+        {useNewBanners ? (
+          <section className="relative w-full bg-[#073B65] overflow-hidden">
+            <div className="relative w-full aspect-[16/9] max-h-[680px] mx-auto">
+              <img
+                src={activeNewBanner.src}
+                alt={activeNewBanner.alt}
+                onClick={activeNewBanner.target}
+                className="w-full h-full object-cover cursor-pointer transition-all duration-500"
+              />
+              <button
+                type="button"
+                onClick={() => setHeroSlide((i) => (i - 1 + newBanners.length) % newBanners.length)}
+                aria-label="الشريحة السابقة"
+                className="absolute right-3 sm:right-6 top-1/2 -translate-y-1/2 w-10 h-10 sm:w-12 sm:h-12 rounded-full bg-black/40 hover:bg-[#073B65]/80 text-white backdrop-blur flex items-center justify-center transition cursor-pointer"
+              >
+                <ChevronRight className="w-5 h-5 sm:w-6 sm:h-6" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setHeroSlide((i) => (i + 1) % newBanners.length)}
+                aria-label="الشريحة التالية"
+                className="absolute left-3 sm:left-6 top-1/2 -translate-y-1/2 w-10 h-10 sm:w-12 sm:h-12 rounded-full bg-black/40 hover:bg-[#073B65]/80 text-white backdrop-blur flex items-center justify-center transition cursor-pointer"
+              >
+                <ChevronLeft className="w-5 h-5 sm:w-6 sm:h-6" />
+              </button>
+              <div className="absolute bottom-4 left-1/2 -translate-x-1/2 flex items-center gap-2 z-10">
+                {newBanners.map((_, i) => (
+                  <button
+                    key={i}
+                    type="button"
+                    onClick={() => setHeroSlide(i)}
+                    aria-label={`شريحة ${i + 1}`}
+                    className={`h-2.5 rounded-full transition-all cursor-pointer ${
+                      heroSlide % newBanners.length === i ? 'w-8 bg-[#38BDF8]' : 'w-2.5 bg-white/60 hover:bg-white'
+                    }`}
+                  />
+                ))}
+              </div>
+            </div>
+          </section>
+        ) : (
         <section className="relative bg-gradient-to-b from-[#EFF7FC] dark:from-[#091E35] to-[#FFFFFF] dark:to-[#0B233D] overflow-hidden">
           <div className="relative w-full min-h-[460px] sm:min-h-[520px] lg:min-h-[560px] flex items-center">
             {/* Background photo */}
@@ -1816,6 +1864,7 @@ export default function App({
             </div>
           </div>
         </section>
+        )}
 
         {/* 2. FIVE-ITEM TRUST BAR */}
         <section className="max-w-[1380px] mx-auto px-4 sm:px-6 lg:px-8 -mt-5 relative z-20">

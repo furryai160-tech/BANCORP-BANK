@@ -8027,7 +8027,11 @@ ${itemsText}
           {/* TAB: THEMES MANAGER */}
           {activeTab === 'themes' && (
             <div className="text-right animate-in fade-in duration-300">
-              <ThemeManagerTab triggerToast={triggerToast} />
+              <ThemeManagerTab
+                triggerToast={triggerToast}
+                sitePhrases={sitePhrases}
+                onUpdatePhrases={onUpdatePhrases}
+              />
             </div>
           )}
 

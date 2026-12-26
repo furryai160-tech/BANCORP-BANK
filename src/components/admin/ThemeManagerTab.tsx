@@ -1,16 +1,31 @@
 import React, { useState } from 'react';
-import { Palette, Check, Trash2, RotateCcw, Sparkles, ShieldCheck, AlertTriangle } from 'lucide-react';
+import { Palette, Check, Trash2, RotateCcw, Sparkles, ShieldCheck, AlertTriangle, Image as ImageIcon } from 'lucide-react';
 import { BUILTIN_THEMES, DEFAULT_THEME_ID } from '../../themes/registry';
 import { useTheme } from '../../themes/ThemeProvider';
 
 interface ThemeManagerTabProps {
   triggerToast: (msg: string) => void;
+  sitePhrases?: Record<string, string>;
+  onUpdatePhrases?: (phrases: Record<string, string>) => void;
 }
 
-export default function ThemeManagerTab({ triggerToast }: ThemeManagerTabProps) {
+export default function ThemeManagerTab({ triggerToast, sitePhrases = {}, onUpdatePhrases }: ThemeManagerTabProps) {
   const { activeThemeId, deletedThemeIds, activateTheme, deleteTheme, restoreTheme } = useTheme();
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+
+  const heroSliderMode: 'classic' | 'new_banners' =
+    sitePhrases?.hero_slider_mode === 'new_banners' ? 'new_banners' : 'classic';
+
+  const handleSetHeroMode = (mode: 'classic' | 'new_banners') => {
+    if (!onUpdatePhrases) return;
+    onUpdatePhrases({ ...sitePhrases, hero_slider_mode: mode });
+    triggerToast(
+      mode === 'new_banners'
+        ? 'تم تفعيل صور البانرات الفاخرة الجديدة (3 صور MORBIDO)!'
+        : 'تم الرجوع إلى السلايدر القديم بنجاح!'
+    );
+  };
 
   const visibleThemes = BUILTIN_THEMES.filter((t) => !deletedThemeIds.includes(t.id));
   const deletedThemes = BUILTIN_THEMES.filter((t) => deletedThemeIds.includes(t.id));
@@ -76,6 +91,92 @@ export default function ThemeManagerTab({ triggerToast }: ThemeManagerTabProps) 
               </div>
             </div>
           )}
+        </div>
+      </div>
+
+      {/* Hero Slider Banners Switcher (القديم / الجديد) */}
+      <div className="bg-white rounded-2xl border border-[#DCEFFA] p-5 shadow-sm space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-[#EAF5FC] text-[#075A8D] flex items-center justify-center">
+              <ImageIcon className="w-5 h-5" />
+            </div>
+            <div>
+              <h4 className="text-base font-black text-[#073B65]">صور البانر الرئيسي (Hero Slider)</h4>
+              <p className="text-xs text-[#4D6A88]">بدّل بضغطة واحدة بين السلايدر القديم وبانرات MORBIDO الفاخرة الجديدة (الـ 3 صور).</p>
+            </div>
+          </div>
+          <span className="px-3 py-1 rounded-full text-xs font-bold bg-[#EAF5FC] text-[#073B65]">
+            {heroSliderMode === 'new_banners' ? 'المفعّل: البانرات الجديدة ✨' : 'المفعّل: السلايدر القديم'}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {/* Option 1: Classic Slider */}
+          <div
+            className={`rounded-2xl border-2 p-4 flex flex-col justify-between gap-3 transition-all ${
+              heroSliderMode === 'classic' ? 'border-[#075A8D] bg-[#F4F8FC]' : 'border-slate-200 bg-white'
+            }`}
+          >
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <h5 className="font-black text-slate-900 text-sm">السلايدر القديم (النصوص المتحركة)</h5>
+                {heroSliderMode === 'classic' && (
+                  <span className="bg-emerald-500 text-white text-[11px] font-bold px-2.5 py-0.5 rounded-full flex items-center gap-1">
+                    <Check className="w-3 h-3" /> مفعّل
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                السلايدر الأصلي بنصوص وعناوين قابلة للتعديل من تبويب نصوص وبانرات الموقع.
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={heroSliderMode === 'classic'}
+              onClick={() => handleSetHeroMode('classic')}
+              className="w-full py-2.5 rounded-xl bg-[#073B65] hover:bg-[#075A8D] disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+            >
+              {heroSliderMode === 'classic' ? 'يعمل الآن على الموقع' : 'تفعيل السلايدر القديم'}
+            </button>
+          </div>
+
+          {/* Option 2: New 3 Luxury Banners */}
+          <div
+            className={`rounded-2xl border-2 p-4 flex flex-col justify-between gap-3 transition-all ${
+              heroSliderMode === 'new_banners' ? 'border-[#075A8D] bg-[#F4F8FC]' : 'border-slate-200 bg-white'
+            }`}
+          >
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <h5 className="font-black text-slate-900 text-sm">البانرات الجديدة الفاخرة (3 صور MORBIDO)</h5>
+                {heroSliderMode === 'new_banners' && (
+                  <span className="bg-emerald-500 text-white text-[11px] font-bold px-2.5 py-0.5 rounded-full flex items-center gap-1">
+                    <Check className="w-3 h-3" /> مفعّل
+                  </span>
+                )}
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                {['/hero/hero-slide-01.jpg', '/hero/hero-slide-02.jpg', '/hero/hero-slide-03.jpg'].map((src, i) => (
+                  <img
+                    key={src}
+                    src={src}
+                    alt={`Hero Banner ${i + 1}`}
+                    className="w-full h-16 object-cover rounded-lg border border-[#DCEFFA]"
+                  />
+                ))}
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={heroSliderMode === 'new_banners'}
+              onClick={() => handleSetHeroMode('new_banners')}
+              className="w-full py-2.5 rounded-xl bg-[#073B65] hover:bg-[#075A8D] disabled:opacity-50 text-white text-xs font-bold cursor-pointer flex items-center justify-center gap-1.5"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              {heroSliderMode === 'new_banners' ? 'يعمل الآن على الموقع' : 'تفعيل البانرات الجديدة'}
+            </button>
+          </div>
         </div>
       </div>
 

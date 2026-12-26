@@ -123,6 +123,55 @@ export default function HeroSlider({ onNavigateCategory, onOpenWarranty, onActiv
     }
   };
 
+  // New 3 MORBIDO Luxury Banners Mode (controlled from Admin Dashboard → Themes)
+  if (sitePhrases?.hero_slider_mode === 'new_banners') {
+    const newBanners = [
+      { src: '/hero/hero-slide-01.jpg', alt: 'موربيدو — راحة تستحقها كل ليلة', action: 'catalog' },
+      { src: '/hero/hero-slide-02.jpg', alt: 'موربيدو — نوم أعمق.. راحة أفضل', action: 'catalog' },
+      { src: '/hero/hero-slide-03.jpg', alt: 'موربيدو — اختيارك الذكي.. لراحة تدوم', action: 'catalog' },
+    ];
+    const activeBanner = newBanners[currentSlide % newBanners.length];
+    return (
+      <div className="relative w-full overflow-hidden rounded-2xl md:rounded-3xl shadow-xl aspect-[16/9] max-h-[620px] bg-[#073B65] group">
+        <img
+          src={activeBanner.src}
+          alt={activeBanner.alt}
+          onClick={() => handleCtaClick(activeBanner.action)}
+          className="w-full h-full object-cover cursor-pointer transition-all duration-500"
+        />
+        <button
+          type="button"
+          onClick={handlePrev}
+          aria-label="الشريحة السابقة"
+          className="absolute right-3 sm:right-5 top-1/2 -translate-y-1/2 w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-black/40 hover:bg-[#073B65]/80 text-white backdrop-blur flex items-center justify-center transition cursor-pointer"
+        >
+          <ChevronRight className="w-5 h-5" />
+        </button>
+        <button
+          type="button"
+          onClick={handleNext}
+          aria-label="الشريحة التالية"
+          className="absolute left-3 sm:left-5 top-1/2 -translate-y-1/2 w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-black/40 hover:bg-[#073B65]/80 text-white backdrop-blur flex items-center justify-center transition cursor-pointer"
+        >
+          <ChevronLeft className="w-5 h-5" />
+        </button>
+        <div className="absolute bottom-4 left-1/2 -translate-x-1/2 flex items-center gap-2 z-10">
+          {newBanners.map((_, i) => (
+            <button
+              key={i}
+              type="button"
+              onClick={() => setCurrentSlide(i)}
+              aria-label={`شريحة ${i + 1}`}
+              className={`h-2.5 rounded-full transition-all cursor-pointer ${
+                currentSlide % newBanners.length === i ? 'w-8 bg-[#38BDF8]' : 'w-2.5 bg-white/60 hover:bg-white'
+              }`}
+            />
+          ))}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="relative w-full overflow-hidden rounded-2xl md:rounded-3xl shadow-xl h-[450px] sm:h-[500px] lg:h-[580px] bg-[#121615]">
       {/* Background slider slides */}
